@@ -42,6 +42,16 @@ namespace {
 
 constexpr int kMaxTableRows = 20000;
 
+/// 将强度/风险等级文本统一映射为等级：高=3 中=2 低=1 信息/空=0。
+/// 用于「最低证据强度」阈值判定，口径与 jsx::strengthLevel 一致。
+int severityLevelOf(const QString &text)
+{
+    if (text == QStringLiteral("高"))   return 3;
+    if (text == QStringLiteral("中"))   return 2;
+    if (text == QStringLiteral("低"))   return 1;
+    return 0;  // 信息 / 未知 / 空
+}
+
 QTableWidget *makeTable(QWidget *parent, const QStringList &headers)
 {
     auto *t = new QTableWidget(parent);
@@ -292,6 +302,8 @@ QWidget *MainWindow::buildSidePanel()
     m_minStrengthCombo->addItem(QStringLiteral("低及以上"), 1);
     m_minStrengthCombo->addItem(QStringLiteral("中及以上"), 2);
     m_minStrengthCombo->addItem(QStringLiteral("仅高强度"), 3);
+    m_minStrengthCombo->setToolTip(
+        QStringLiteral("全局筛选阈值：收集时过滤低强度线索，并同步作用于结果展示与 CSV/JSON 导出"));
     form->addRow(QStringLiteral("最低证据强度"), m_minStrengthCombo);
 
     m_icpApiEdit = new QLineEdit;
@@ -407,6 +419,9 @@ QWidget *MainWindow::buildResultTabs()
     connect(m_sourceCombo, &QComboBox::currentIndexChanged, this,
             &MainWindow::applyResultFilter);
     connect(m_severityCombo, &QComboBox::currentIndexChanged, this,
+            &MainWindow::applyResultFilter);
+    // 最低证据强度同时作用于结果展示：改变阈值即时刷新各表
+    connect(m_minStrengthCombo, &QComboBox::currentIndexChanged, this,
             &MainWindow::applyResultFilter);
     connect(m_filterResetBtn, &QPushButton::clicked, this, [this]() {
         m_filterEdit->clear();
@@ -800,6 +815,7 @@ void MainWindow::applyResultFilter()
                                             m_portTable, m_fingerTable, m_dirTable, m_urlTable,
                                             m_endpointTable};
     const bool severityActive = m_severityCombo->currentIndex() > 0;
+    const int  minStrength    = m_minStrengthCombo->currentData().toInt();
 
     for (int ti = 0; ti < tables.size(); ++ti)
     {
@@ -850,8 +866,8 @@ void MainWindow::applyResultFilter()
             }
 
             bool visible = passResultFilter(cells, source, severity);
-            // 风险筛选生效且取不到行号对应的数据时，按不通过处理
-            if (severityMissing && severityActive)
+            // 风险/强度筛选生效且取不到行号对应的数据时，按不通过处理
+            if (severityMissing && (severityActive || minStrength > 0))
                 visible = false;
 
             table->setRowHidden(r, !visible);
@@ -942,6 +958,13 @@ bool MainWindow::passResultFilter(const QStringList &cells, const QString &sourc
     // 风险等级：非「全部」且提供了风险文本时按完全相等判定
     const QString sevSel = m_severityCombo->currentText();
     if (!severity.isEmpty() && sevSel != QStringLiteral("全部") && severity != sevSel)
+        return false;
+
+    // 最低证据强度：阈值判定（高=3/中=2/低=1/信息=0）。
+    // 仅对带强度/风险等级的结果生效；空 severity（子域/资产/CDN/端口等纯资产表）不参与。
+    // 该函数同时被 UI 表格过滤与 CSV/JSON 导出调用，故阈值在展示与导出中一致生效。
+    const int minStrength = m_minStrengthCombo->currentData().toInt();
+    if (minStrength > 0 && !severity.isEmpty() && severityLevelOf(severity) < minStrength)
         return false;
 
     return true;
