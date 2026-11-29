@@ -116,7 +116,7 @@ inline const QStringList &subdomains()
 /// 常见目录 / 敏感路径字典
 inline const QStringList &directories()
 {
-    static const QStringList w = {
+    static QStringList w = {
         QStringLiteral("robots.txt"), QStringLiteral("sitemap.xml"),
         QStringLiteral("crossdomain.xml"), QStringLiteral("security.txt"),
         QStringLiteral(".git/config"), QStringLiteral(".git/HEAD"),
@@ -276,12 +276,94 @@ inline const QStringList &directories()
         QStringLiteral("discuz/"), QStringLiteral("forum.php"),
         QStringLiteral("bbs/"), QStringLiteral("cgi-bin/"),
 
+        // ---------------- Spring Boot Actuator 全量高价值端点 ----------------
+        QStringLiteral("actuator/gateway/routes"), QStringLiteral("actuator/env"),
+        QStringLiteral("actuator/configprops"), QStringLiteral("actuator/heapdump"),
+        QStringLiteral("actuator/threaddump"), QStringLiteral("actuator/sessions"),
+        QStringLiteral("actuator/httptrace"), QStringLiteral("actuator/auditevents"),
+        QStringLiteral("actuator/scheduledtasks"), QStringLiteral("actuator/beans"),
+        QStringLiteral("actuator/mappings"), QStringLiteral("actuator/conditions"),
+        QStringLiteral("actuator/loggers"), QStringLiteral("actuator/metrics"),
+        QStringLiteral("actuator/health"), QStringLiteral("actuator/info"),
+        QStringLiteral("actuator/caches"), QStringLiteral("actuator/restart"),
+        QStringLiteral("env"), QStringLiteral("gateway/routes"),
+
+        // ---------------- Swagger / OpenAPI 更多变体 ----------------
+        QStringLiteral("swagger-ui/index.html"), QStringLiteral("swagger-resources"),
+        QStringLiteral("swagger-resources/configuration/ui"), QStringLiteral("v2/api-docs"),
+        QStringLiteral("v3/api-docs/swagger-config"), QStringLiteral("api/swagger-ui.html"),
+        QStringLiteral("doc.html"), QStringLiteral("swagger/index.html"),
+        QStringLiteral("openapi/swagger.json"), QStringLiteral("api-docs/swagger.json"),
+
+        // ---------------- 云元数据 / 云服务凭证（SSRF 高价值目标） ----------------
+        QStringLiteral("latest/meta-data/"), QStringLiteral("latest/meta-data/iam/security-credentials/"),
+        QStringLiteral("metadata/instance"), QStringLiteral("computeMetadata/v1/"),
+        QStringLiteral("latest/user-data"),
+
+        // ---------------- 配置 / 凭据文件更多变体 ----------------
+        QStringLiteral(".env.production.local"), QStringLiteral(".env.development.local"),
+        QStringLiteral(".env.staging"), QStringLiteral(".env.backup"),
+        QStringLiteral(".env.dist"), QStringLiteral(".env.defaults"),
+        QStringLiteral("application-prod.yml"), QStringLiteral("application-dev.yml"),
+        QStringLiteral("application-test.yml"), QStringLiteral("application-local.yml"),
+        QStringLiteral("application-prod.properties"), QStringLiteral("bootstrap.yml"),
+        QStringLiteral("config/application.yml"), QStringLiteral("config/application.properties"),
+        QStringLiteral(".htaccess.bak"), QStringLiteral("web.config.bak"),
+        QStringLiteral("settings.xml"), QStringLiteral("database.yml"),
+        QStringLiteral("db.php"), QStringLiteral("config.inc.php"),
+        QStringLiteral("config.yaml"), QStringLiteral("config.toml"),
+
+        // ---------------- 备份 / 源码包更多命名 ----------------
+        QStringLiteral("www.zip"), QStringLiteral("www.tar.gz"),
+        QStringLiteral("web.tar.gz"), QStringLiteral("backup.rar"),
+        QStringLiteral("backup/backup.zip"), QStringLiteral("wwwroot.rar"),
+        QStringLiteral("source.rar"), QStringLiteral("code.zip"),
+        QStringLiteral("site.tar.gz"), QStringLiteral("webroot.zip"),
+        QStringLiteral(".git.tar.gz"), QStringLiteral("dump.rdb"),
+        QStringLiteral("database.bak"), QStringLiteral("db.bak"),
+        QStringLiteral("1.sql"), QStringLiteral("data.sql"),
+
+        // ---------------- 中间件 / 框架管理后台 ----------------
+        QStringLiteral("solr/admin/cores"), QStringLiteral("solr/#/"),
+        QStringLiteral("elasticsearch/"), QStringLiteral("kibana/"),
+        QStringLiteral("grafana/login"), QStringLiteral("jenkins/login"),
+        QStringLiteral("minio/"), QStringLiteral("minio/login"),
+        QStringLiteral("rabbitmq/"), QStringLiteral("activemq/admin/"),
+        QStringLiteral("zookeeper/"), QStringLiteral("dubbo/"),
+        QStringLiteral("xxl-job-admin/"), QStringLiteral("xxl-job-admin/login"),
+        QStringLiteral("seata/"), QStringLiteral("sentinel/"),
+        QStringLiteral("spring-boot-admin/"), QStringLiteral("eureka/apps"),
+        QStringLiteral("nacos/v1/console/"), QStringLiteral("consul/ui/"),
+        QStringLiteral("vault/ui/"), QStringLiteral("prometheus/"),
+        QStringLiteral("alertmanager/"),
+
+        // ---------------- 文件上传 / 目录浏览 ----------------
+        QStringLiteral("uploads/upload.php"), QStringLiteral("upload/file"),
+        QStringLiteral("upload/image"), QStringLiteral("file/upload"),
+        QStringLiteral("files/upload"), QStringLiteral("uploadify/"),
+        QStringLiteral("kindeditor/"), QStringLiteral("ckeditor/"),
+        QStringLiteral("umeditor/"), QStringLiteral("ueditor/"),
+
+        // ---------------- API 测试 / 调试接口 ----------------
+        QStringLiteral("graphiql"), QStringLiteral("graphql/graphiql"),
+        QStringLiteral("api/graphql"), QStringLiteral("graphql"),
+        QStringLiteral("debug/"), QStringLiteral("debug/vars"),
+        QStringLiteral("trace"), QStringLiteral("telescope/"),
+        QStringLiteral("horizon/"),
+
+        // ---------------- 其他 CMS ----------------
+        QStringLiteral("typecho/install.php"), QStringLiteral("empirecms/"),
+        QStringLiteral("ecshop/"), QStringLiteral("shopex/"),
+        QStringLiteral("jquery-upload/"), QStringLiteral("FCKeditor/"),
+        QStringLiteral("kindeditor/upload"),
+
         // ---------------- 公开信息 / 元数据 ----------------
         QStringLiteral(".well-known/security.txt"),
         QStringLiteral(".well-known/change-password"), QStringLiteral(".well-known/"),
         QStringLiteral("humans.txt"), QStringLiteral("ads.txt"),
         QStringLiteral("manifest.json")
     };
+    w.removeDuplicates();  // 分类扩充后条目可能跨组重复，去重避免无谓请求
     return w;
 }
 
@@ -372,7 +454,10 @@ inline QStringList loadWordlist(const QString &filePath, const QStringList &fall
             continue;
         out << line;
     }
-    return out.isEmpty() ? fallback : out;
+    if (out.isEmpty())
+        return fallback;
+    out.removeDuplicates();  // 外部字典也可能有重复条目，避免重复请求
+    return out;
 }
 
 } // namespace words

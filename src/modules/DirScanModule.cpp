@@ -32,6 +32,20 @@ QString joinUrl(const QString &base, const QString &path)
     return b + QLatin1Char('/') + p;
 }
 
+/// 生成响应内容的轻量指纹：状态码 + 内容长度 + 正文前 256 字节。
+/// 用于软 404 / 通配响应检测：任意路径都返回同一份页面时，指纹会高度一致。
+QByteArray contentFingerprint(const HttpResponse &res)
+{
+    QByteArray fp;
+    fp.reserve(272);
+    fp.append(QByteArray::number(res.statusCode));
+    fp.append('|');
+    fp.append(QByteArray::number(res.body.size()));
+    fp.append('|');
+    fp.append(res.body.left(256));
+    return fp;
+}
+
 /// 依据路径关键字与状态码给出提示
 QString riskNote(const QString &path, int code)
 {
@@ -120,18 +134,20 @@ void DirScanModule::run(ModuleContext &ctx)
         const QString rndPath = QStringLiteral("src-recon-%1.html")
                                     .arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
         bool wildcard = false;
+        QByteArray wildcardFp;  // 随机路径的指纹，用作软 404 / 通配基准
         {
             const HttpResponse probe = NetUtil::httpRequest(joinUrl(base, rndPath), o.timeoutMs);
             if (probe.statusCode == 200)
             {
                 wildcard = true;
+                wildcardFp = contentFingerprint(probe);
                 ctx.warn(QStringLiteral("%1 检测到通配响应，结果可能存在误报").arg(base));
             }
         }
 
         for (const QString &path : dict)
         {
-            sync.addFuture(QtConcurrent::run(ctx.pool, [&, base, path, wildcard]() {
+            sync.addFuture(QtConcurrent::run(ctx.pool, [&, base, path, wildcard, wildcardFp]() {
                 if (ctx.isCancelled())
                     return;
 
@@ -141,6 +157,12 @@ void DirScanModule::run(ModuleContext &ctx)
                 const bool interesting = res.statusCode > 0 && res.statusCode != 404
                                          && res.statusCode != 400;
                 if (interesting) {
+                    // 软 404 / 通配过滤：响应与随机路径指纹完全一致时，
+                    // 说明站点对任意路径都返回同一页面，不是真实发现
+                    if (!wildcardFp.isEmpty()
+                        && contentFingerprint(res) == wildcardFp)
+                        return;
+
                     DirRecord r;
                     r.url          = url;
                     r.statusCode   = res.statusCode;
