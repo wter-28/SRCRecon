@@ -1,13 +1,13 @@
 # 任务日志
 
-- 最后更新：2026-11-29 10:05
-- 下次动作：提交改动并推送到 origin/main，确认远端 CI / 内容无误
+- 最后更新：2026-11-29 10:15
+- 下次动作：任务完成。若后续 GitHub 又打不开，重跑 github-accelerator skill 的 check + apply
 
 ## 当前任务
 - 目标：更新 https://github.com/wter-28/SRCRecon（本地 D:\MyDesktop\wter的项目\SRCRecon），修复信息收集误报风险问题，并补齐"收集强度/置信度"相关能力
-- 阶段：进行中
-- 已完成：GitHub hosts 修复并验证（curl 200 / git ls-remote 成功）；变基到远端 c8dfc14；实现降噪加固 + 证据强度分级（Types/JsExtract/Crawler/UI/Settings/README）；英文临时目录编译 24/24 通过
-- 未完成：提交并推送到 origin/main
+- 阶段：已完成
+- 已完成：GitHub hosts 修复并验证；变基到远端 c8dfc14；实现降噪加固 + 证据强度分级；英文临时目录编译 24/24 通过；提交 9c60578 并推送到 origin/main（远端确认一致）
+- 未完成：暂无
 - 阻塞：暂无
 
 ## 用户强调
@@ -27,3 +27,5 @@
 - 2026-11-29 09:52 hosts 修复成功（STATUS=OK），github.com curl 200，git ls-remote 可达；发现远端多一个 fix 提交，stash + rebase + pop 成功合并。
 - 2026-11-29 10:03 完成降噪与强度分级实现；英文临时目录编译成功（24/24，链接通过）。
 - 2026-11-29 10:05 更新 README 与日志，准备提交推送。
+- 2026-11-29 10:13 提交 9c60578（14 文件，1427 增 / 89 删）；镜像 push 因缺凭据卡住，移除全局镜像重定向改用直连。
+- 2026-11-29 10:14 直连推送第三次成功（国内连接间歇抖动），远端 ls-remote 与本地 rev-parse 同为 9c60578，清理临时文件，任务完成。
