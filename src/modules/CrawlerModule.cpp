@@ -15,6 +15,7 @@
 #include "core/DemoData.h"
 #include "core/JsExtract.h"
 #include "core/NetUtil.h"
+#include "core/NoiseFilter.h"
 
 namespace src {
 
@@ -166,6 +167,7 @@ void CrawlerModule::run(ModuleContext &ctx)
     UrlRecordList records;
     QSet<QString> extraKeys;  // 接口 / 敏感信息去重键
     std::atomic<int> fetched{0};
+    std::atomic<int> noiseFiltered{0};  // 智能降噪：被过滤的噪声条目数
 
     while (!current.isEmpty() && !ctx.isCancelled()) {
         // 达到上限则截断本层任务
@@ -182,6 +184,13 @@ void CrawlerModule::run(ModuleContext &ctx)
             sync.addFuture(QtConcurrent::run(ctx.pool, [&, item]() {
                 if (ctx.isCancelled())
                     return;
+
+                // 智能降噪：噪声 URL 不做记录与提取
+                if (o.noiseFilter && noise::isNoiseUrl(item.url))
+                {
+                    ++noiseFiltered;
+                    return;
+                }
 
                 const HttpResponse res = NetUtil::httpRequest(item.url, o.timeoutMs);
 
@@ -200,8 +209,88 @@ void CrawlerModule::run(ModuleContext &ctx)
                 const int d = ++fetched;
                 ctx.progress(qMin(d, maxPages), maxPages);
 
-                // 仅在还有深度余量且内容可解析时继续提取
-                if (item.depth >= maxDepth || !res.ok || !isCrawlable(rec.contentType))
+                // 仅对可解析的内容做提取（JS / HTML / JSON 等）
+                if (!res.ok || !isCrawlable(rec.contentType))
+                    return;
+
+                // JS 扫描：接口路径 / 参数名 / 密钥凭据 / SourceMap / 信息泄露，
+                // 不受爬取深度限制，保证深层 JS 资产同样被扫描
+                QVector<UrlRecord> extra;
+                // 普通字符串列表按「信息」级别入库（如接口参数名）
+                auto pushExtra = [&extra](const QStringList &items, const QString &source) {
+                    for (const QString &v : items)
+                    {
+                        UrlRecord r;
+                        r.url       = v;
+                        r.source    = source;
+                        r.strength  = QStringLiteral("信息");
+                        r.confidence = jsx::confidenceOf(r.strength);
+                        extra << r;
+                    }
+                };
+                // 分级发现：携带强度与置信度
+                auto pushFindings = [&extra](const QVector<jsx::Finding> &items,
+                                             const QString &source) {
+                    for (const jsx::Finding &f : items)
+                    {
+                        UrlRecord r;
+                        r.url        = f.text;
+                        r.source     = source;
+                        r.strength   = f.strength;
+                        r.confidence = f.confidence;
+                        extra << r;
+                    }
+                };
+
+                for (const jsx::Finding &f : jsx::extractEndpointsGraded(res.body, item.url))
+                {
+                    UrlRecord r;
+                    r.url        = f.text;
+                    r.source     = QStringLiteral("JS接口");
+                    r.strength   = f.strength;
+                    r.confidence = f.confidence;
+                    extra << r;
+                    // 同步登记为接口候选，供后续暴露面模块串联探测
+                    if (ctx.state)
+                        ctx.state->addEndpointCandidate(f.text);
+                }
+                pushExtra(jsx::extractParamNames(res.body), QStringLiteral("接口参数"));
+                pushFindings(jsx::extractSecretsGraded(res.body), QStringLiteral("敏感信息"));
+                pushFindings(jsx::extractSourceMapsGraded(res.body, item.url), QStringLiteral("SourceMap"));
+                pushFindings(jsx::extractInfoLeaksGraded(res.body, item.url), QStringLiteral("信息泄露"));
+
+                {
+                    QMutexLocker locker(&mtx);
+                    for (const UrlRecord &r : extra)
+                    {
+                        const QString k = r.source + QLatin1Char('|') + r.url;
+                        if (extraKeys.contains(k))
+                            continue;
+                        // 智能降噪：敏感信息 / 信息泄露按值判定，其余按 URL 判定
+                        if (o.noiseFilter)
+                        {
+                            const bool isValue = r.source == QStringLiteral("敏感信息")
+                                                 || r.source == QStringLiteral("信息泄露");
+                            if (isValue ? noise::isNoiseValue(r.url) : noise::isNoiseUrl(r.url))
+                            {
+                                ++noiseFiltered;
+                                continue;
+                            }
+                        }
+                        // 最低强度过滤：低于阈值的线索不入库（"收集比较水"的核心开关）
+                        if (o.minStrength > 0
+                            && jsx::strengthLevel(r.strength) < o.minStrength)
+                        {
+                            ++noiseFiltered;
+                            continue;
+                        }
+                        extraKeys.insert(k);
+                        records << r;
+                    }
+                }
+
+                // 仅在还有深度余量时继续扩展站内链接
+                if (item.depth >= maxDepth)
                     return;
 
                 const QStringList rawLinks = extractLinks(res.body);
@@ -210,6 +299,13 @@ void CrawlerModule::run(ModuleContext &ctx)
                     const QString abs = normalizeUrl(item.url, raw);
                     if (abs.isEmpty())
                         continue;
+
+                    // 智能降噪：跳过噪声链接，不再抓取第三方统计 / 图片等
+                    if (o.noiseFilter && noise::isNoiseUrl(abs))
+                    {
+                        ++noiseFiltered;
+                        continue;
+                    }
 
                     const bool sameHost = allowedHosts.contains(QUrl(abs).host().toLower());
                     if (!sameHost && !o.crawlExternal)
@@ -223,35 +319,6 @@ void CrawlerModule::run(ModuleContext &ctx)
                     }
 
                     local << Item{abs, item.depth + 1};
-                }
-
-                // 从 JS / 页面中提取 API 接口与敏感信息，回填为可测资产
-                QVector<UrlRecord> extra;
-                for (const QString &ep : jsx::extractEndpoints(res.body, item.url)) {
-                    UrlRecord r;
-                    r.url    = ep;
-                    r.source = QStringLiteral("JS接口");
-                    extra << r;
-                    // 同步登记为接口候选，供后续暴露面模块串联探测
-                    if (ctx.state)
-                        ctx.state->addEndpointCandidate(ep);
-                }
-                for (const QString &sec : jsx::extractSecrets(res.body)) {
-                    UrlRecord r;
-                    r.url    = sec;
-                    r.source = QStringLiteral("敏感信息");
-                    extra << r;
-                }
-
-                {
-                    QMutexLocker locker(&mtx);
-                    for (const UrlRecord &r : extra) {
-                        const QString k = r.source + QLatin1Char('|') + r.url;
-                        if (extraKeys.contains(k))
-                            continue;
-                        extraKeys.insert(k);
-                        records << r;
-                    }
                 }
 
                 if (!local.isEmpty()) {
@@ -282,7 +349,10 @@ void CrawlerModule::run(ModuleContext &ctx)
               [](const UrlRecord &a, const UrlRecord &b) { return a.url < b.url; });
 
     ctx.addUrls(records);
-    ctx.ok(QStringLiteral("爬取完成，共记录 %1 条 URL / 接口 / 敏感信息").arg(records.size()));
+    if (o.noiseFilter && noiseFiltered.load() > 0)
+        ctx.info(QStringLiteral("智能降噪：已过滤 %1 条噪声条目").arg(noiseFiltered.load()));
+    ctx.ok(QStringLiteral("爬取完成，共记录 %1 条 URL / 接口 / 参数 / 密钥 / SourceMap / 信息泄露")
+               .arg(records.size()));
 }
 
 } // namespace src

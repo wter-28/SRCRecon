@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDateTime>
 #include <QFile>
 #include <QFileDialog>
@@ -87,6 +88,15 @@ QString fmtSize(qint64 n)
     return n > 0 ? QString::number(n) : QStringLiteral("-");
 }
 
+/// 各结果表「来源」列索引（-1 表示该表没有来源列），与选项卡 0..8 顺序一致
+int sourceColumnOf(int tabIndex)
+{
+    static const int cols[9] = {3, 2, -1, -1, -1, -1, -1, 6, 2};
+    if (tabIndex < 0 || tabIndex >= 9)
+        return -1;
+    return cols[tabIndex];
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
@@ -127,6 +137,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     setBusy(false);
     updateTabTitles();
+    refreshSourceOptions();
+    applyResultFilter();
 
     appendLog(QStringLiteral("info"),
               QStringLiteral("请仅对已获得合法授权的目标进行信息收集。"));
@@ -211,7 +223,7 @@ QWidget *MainWindow::buildSidePanel()
     m_cbPort = new QCheckBox(QStringLiteral("端口与服务扫描（按 IP 聚合）"));
     m_cbFinger = new QCheckBox(QStringLiteral("Web 指纹识别（WAF / CVE 线索）"));
     m_cbDir = new QCheckBox(QStringLiteral("目录 / 敏感路径探测"));
-    m_cbCrawl = new QCheckBox(QStringLiteral("爬虫 / JS 接口与敏感信息收集"));
+    m_cbCrawl = new QCheckBox(QStringLiteral("爬虫 / JS 扫描（接口・密钥・SourceMap・信息泄露）"));
     m_cbExposure = new QCheckBox(QStringLiteral("接口 / 暴露面分析"));
     for (QCheckBox *cb : {m_cbSub, m_cbCdn, m_cbAsset, m_cbPort, m_cbFinger, m_cbDir, m_cbCrawl,
                           m_cbExposure})
@@ -272,6 +284,16 @@ QWidget *MainWindow::buildSidePanel()
     m_crawlExternalCheck = new QCheckBox(QStringLiteral("跟随站外链接"));
     form->addRow(QString(), m_crawlExternalCheck);
 
+    m_noiseCheck = new QCheckBox(QStringLiteral("智能降噪过滤（自动剔除无效/第三方噪声）"));
+    form->addRow(QString(), m_noiseCheck);
+
+    m_minStrengthCombo = new QComboBox;
+    m_minStrengthCombo->addItem(QStringLiteral("全部强度"), 0);
+    m_minStrengthCombo->addItem(QStringLiteral("低及以上"), 1);
+    m_minStrengthCombo->addItem(QStringLiteral("中及以上"), 2);
+    m_minStrengthCombo->addItem(QStringLiteral("仅高强度"), 3);
+    form->addRow(QStringLiteral("最低证据强度"), m_minStrengthCombo);
+
     m_icpApiEdit = new QLineEdit;
     m_icpApiEdit->setPlaceholderText(QStringLiteral("含 {domain} 的接口地址"));
     form->addRow(QStringLiteral("备案接口"), m_icpApiEdit);
@@ -300,7 +322,39 @@ QWidget *MainWindow::buildSidePanel()
 
 QWidget *MainWindow::buildResultTabs()
 {
-    m_tabs = new QTabWidget(this);
+    auto *container = new QWidget(this);
+    auto *v = new QVBoxLayout(container);
+    v->setContentsMargins(0, 4, 0, 0);
+    v->setSpacing(6);
+
+    // ---- 结果过滤栏（位于选项卡上方）----
+    auto *filterRow = new QHBoxLayout;
+    m_filterEdit = new QLineEdit;
+    m_filterEdit->setPlaceholderText(QStringLiteral("关键字过滤"));
+    m_filterEdit->setClearButtonEnabled(true);
+    filterRow->addWidget(m_filterEdit, 2);
+
+    m_sourceCombo = new QComboBox;
+    m_sourceCombo->addItem(QStringLiteral("全部来源"));
+    filterRow->addWidget(m_sourceCombo);
+
+    m_severityCombo = new QComboBox;
+    m_severityCombo->addItem(QStringLiteral("全部"));
+    m_severityCombo->addItem(QStringLiteral("高"));
+    m_severityCombo->addItem(QStringLiteral("中"));
+    m_severityCombo->addItem(QStringLiteral("低"));
+    m_severityCombo->addItem(QStringLiteral("信息"));
+    filterRow->addWidget(m_severityCombo);
+
+    m_filterResetBtn = new QPushButton(QStringLiteral("重置"));
+    filterRow->addWidget(m_filterResetBtn);
+
+    m_filterInfoLabel = new QLabel(QStringLiteral("显示 0 / 0 行"));
+    filterRow->addWidget(m_filterInfoLabel);
+    filterRow->addStretch();
+    v->addLayout(filterRow);
+
+    m_tabs = new QTabWidget(container);
 
     m_summaryTable = makeTable(this, {QStringLiteral("主机/IP"), QStringLiteral("类别"),
                                       QStringLiteral("发现"), QStringLiteral("来源"),
@@ -321,7 +375,8 @@ QWidget *MainWindow::buildResultTabs()
     m_dirTable    = makeTable(this, {QStringLiteral("URL"), QStringLiteral("状态"),
                                      QStringLiteral("长度"), QStringLiteral("类型"),
                                      QStringLiteral("备注")});
-    m_urlTable    = makeTable(this, {QStringLiteral("URL"), QStringLiteral("状态"),
+    m_urlTable    = makeTable(this, {QStringLiteral("URL"), QStringLiteral("强度"),
+                                     QStringLiteral("置信度"), QStringLiteral("状态"),
                                      QStringLiteral("类型"), QStringLiteral("长度"),
                                      QStringLiteral("来源")});
     m_endpointTable = makeTable(this, {QStringLiteral("URL"), QStringLiteral("方法"),
@@ -345,7 +400,25 @@ QWidget *MainWindow::buildResultTabs()
     m_tabs->addTab(m_urlTable, QStringLiteral("URL"));
     m_tabs->addTab(m_endpointTable, QStringLiteral("接口/暴露面"));
     m_tabs->addTab(m_logView, QStringLiteral("运行日志"));
-    return m_tabs;
+    v->addWidget(m_tabs);
+
+    // ---- 过滤栏交互 ----
+    connect(m_filterEdit, &QLineEdit::textChanged, this, &MainWindow::applyResultFilter);
+    connect(m_sourceCombo, &QComboBox::currentIndexChanged, this,
+            &MainWindow::applyResultFilter);
+    connect(m_severityCombo, &QComboBox::currentIndexChanged, this,
+            &MainWindow::applyResultFilter);
+    connect(m_filterResetBtn, &QPushButton::clicked, this, [this]() {
+        m_filterEdit->clear();
+        m_sourceCombo->setCurrentIndex(0);
+        m_severityCombo->setCurrentIndex(0);
+        applyResultFilter();
+    });
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this]() {
+        refreshSourceOptions();
+        applyResultFilter();
+    });
+    return container;
 }
 
 void MainWindow::applyOptions(const EngineOptions &opt)
@@ -367,6 +440,9 @@ void MainWindow::applyOptions(const EngineOptions &opt)
     m_crawlDepthSpin->setValue(opt.crawlDepth);
     m_crawlExternalCheck->setChecked(opt.crawlExternal);
     m_demoCheck->setChecked(opt.demo);
+    m_noiseCheck->setChecked(opt.noiseFilter);
+    const int si = m_minStrengthCombo->findData(opt.minStrength);
+    m_minStrengthCombo->setCurrentIndex(si >= 0 ? si : 0);
     m_icpApiEdit->setText(opt.icpApiUrl);
 }
 
@@ -390,6 +466,8 @@ void MainWindow::collectOptions(EngineOptions &opt) const
     opt.crawlDepth = m_crawlDepthSpin->value();
     opt.crawlExternal = m_crawlExternalCheck->isChecked();
     opt.demo = m_demoCheck->isChecked();
+    opt.noiseFilter = m_noiseCheck->isChecked();
+    opt.minStrength = m_minStrengthCombo->currentData().toInt();
     opt.icpApiUrl = m_icpApiEdit->text().trimmed();
 }
 
@@ -473,6 +551,7 @@ void MainWindow::clearResults()
     m_logView->clear();
     m_progress->setValue(0);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::updateTabTitles()
@@ -518,6 +597,7 @@ void MainWindow::onEngineFinished(bool ok, const QString &summary)
     m_progress->setValue(ok ? 100 : 0);
     appendLog(ok ? QStringLiteral("ok") : QStringLiteral("warn"), summary);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onLog(const QString &level, const QString &text)
@@ -549,6 +629,7 @@ void MainWindow::onSubdomains(const DomainAssetList &items)
     m_subTable->setUpdatesEnabled(true);
     m_subTable->resizeColumnToContents(0);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onWhois(const WhoisInfo &info)
@@ -609,6 +690,7 @@ void MainWindow::refreshAssetTable()
     m_assetTable->setUpdatesEnabled(true);
     m_assetTable->resizeColumnToContents(0);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onPorts(const PortResultList &items)
@@ -620,6 +702,7 @@ void MainWindow::onPorts(const PortResultList &items)
     m_portTable->setUpdatesEnabled(true);
     m_portTable->resizeColumnToContents(1);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onFingerprints(const WebFingerprintList &items)
@@ -631,6 +714,7 @@ void MainWindow::onFingerprints(const WebFingerprintList &items)
                                f.technologies, f.waf, f.vulnHint});
     m_fingerTable->setUpdatesEnabled(true);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onDirs(const DirRecordList &items)
@@ -642,6 +726,7 @@ void MainWindow::onDirs(const DirRecordList &items)
                             d.contentType, d.note});
     m_dirTable->setUpdatesEnabled(true);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onUrls(const UrlRecordList &items)
@@ -649,11 +734,15 @@ void MainWindow::onUrls(const UrlRecordList &items)
     m_urls += items;
     m_urlTable->setUpdatesEnabled(false);
     for (const UrlRecord &u : items)
-        addRow(m_urlTable, {u.url, u.statusCode > 0 ? QString::number(u.statusCode)
-                                                    : QStringLiteral("-"),
+        addRow(m_urlTable, {u.url,
+                            u.strength.isEmpty() ? QStringLiteral("信息") : u.strength,
+                            u.confidence > 0 ? QString::number(u.confidence) : QStringLiteral("-"),
+                            u.statusCode > 0 ? QString::number(u.statusCode)
+                                             : QStringLiteral("-"),
                             u.contentType, fmtSize(u.length), u.source});
     m_urlTable->setUpdatesEnabled(true);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onCdn(const CdnRecordList &items)
@@ -669,6 +758,7 @@ void MainWindow::onCdn(const CdnRecordList &items)
                             c.reason});
     m_cdnTable->setUpdatesEnabled(true);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onEndpoints(const ApiEndpointList &items)
@@ -683,6 +773,7 @@ void MainWindow::onEndpoints(const ApiEndpointList &items)
                                  e.severity, e.note});
     m_endpointTable->setUpdatesEnabled(true);
     updateTabTitles();
+    applyResultFilter();
 }
 
 void MainWindow::onSummary(const AssetSummaryList &items)
@@ -698,6 +789,162 @@ void MainWindow::onSummary(const AssetSummaryList &items)
     m_summaryTable->setUpdatesEnabled(true);
     m_summaryTable->resizeColumnToContents(0);
     updateTabTitles();
+    applyResultFilter();
+}
+
+// ---------------- 结果过滤 ----------------
+
+void MainWindow::applyResultFilter()
+{
+    const QVector<QTableWidget *> tables = {m_summaryTable, m_subTable, m_assetTable, m_cdnTable,
+                                            m_portTable, m_fingerTable, m_dirTable, m_urlTable,
+                                            m_endpointTable};
+    const bool severityActive = m_severityCombo->currentIndex() > 0;
+
+    for (int ti = 0; ti < tables.size(); ++ti)
+    {
+        QTableWidget *table = tables.at(ti);
+        const int srcCol = sourceColumnOf(ti);
+
+        for (int r = 0; r < table->rowCount(); ++r)
+        {
+            QStringList cells;
+            cells.reserve(table->columnCount());
+            for (int c = 0; c < table->columnCount(); ++c)
+                cells << (table->item(r, c) ? table->item(r, c)->text() : QString());
+
+            // 来源列（无来源列的表该项不适用）
+            const QString source = (srcCol >= 0) ? cells.value(srcCol) : QString();
+
+            // 风险等级：仅总览 / 接口 / 目录 / 指纹可判定，其余表不参与
+            QString severity;
+            bool    severityMissing = false;
+            if (table == m_summaryTable)
+                severity = cells.value(4);  // 「危险级别」列
+            else if (table == m_endpointTable)
+                severity = cells.value(5);  // 「风险」列
+            else if (table == m_dirTable)
+            {
+                if (r < m_dirs.size())
+                    severity = m_dirs.at(r).severity;
+                else
+                    severityMissing = true;
+            }
+            else if (table == m_fingerTable)
+            {
+                if (r < m_fingerprints.size())
+                    severity = m_fingerprints.at(r).severity;
+                else
+                    severityMissing = true;
+            }
+            else if (table == m_urlTable)
+            {
+                // URL 表用「强度」列参与风险筛选：高/中/低/信息
+                if (r < m_urls.size())
+                {
+                    const UrlRecord &u = m_urls.at(r);
+                    severity = u.strength.isEmpty() ? QStringLiteral("信息") : u.strength;
+                }
+                else
+                    severityMissing = true;
+            }
+
+            bool visible = passResultFilter(cells, source, severity);
+            // 风险筛选生效且取不到行号对应的数据时，按不通过处理
+            if (severityMissing && severityActive)
+                visible = false;
+
+            table->setRowHidden(r, !visible);
+        }
+    }
+
+    // 刷新当前标签页「显示 x / y 行」
+    const int tabIndex = m_tabs->currentIndex();
+    if (tabIndex >= 0 && tabIndex < tables.size())
+    {
+        QTableWidget *table = tables.at(tabIndex);
+        int visible = 0;
+        for (int r = 0; r < table->rowCount(); ++r)
+        {
+            if (!table->isRowHidden(r))
+                ++visible;
+        }
+        m_filterInfoLabel->setText(
+            QStringLiteral("显示 %1 / %2 行").arg(visible).arg(table->rowCount()));
+    }
+    else
+    {
+        m_filterInfoLabel->clear();
+    }
+}
+
+void MainWindow::refreshSourceOptions()
+{
+    const QVector<QTableWidget *> tables = {m_summaryTable, m_subTable, m_assetTable, m_cdnTable,
+                                            m_portTable, m_fingerTable, m_dirTable, m_urlTable,
+                                            m_endpointTable};
+
+    const int tabIndex = m_tabs->currentIndex();
+    const int srcCol   = sourceColumnOf(tabIndex);
+
+    QStringList values;
+    if (srcCol >= 0 && tabIndex < tables.size())
+    {
+        QTableWidget *table = tables.at(tabIndex);
+        for (int r = 0; r < table->rowCount(); ++r)
+        {
+            const QString v =
+                table->item(r, srcCol) ? table->item(r, srcCol)->text() : QString();
+            if (!v.isEmpty() && !values.contains(v))
+                values << v;
+        }
+        values.sort();
+    }
+
+    const QString keep = m_sourceCombo->currentText();
+
+    m_sourceCombo->blockSignals(true);
+    m_sourceCombo->clear();
+    m_sourceCombo->addItem(QStringLiteral("全部来源"));
+    for (const QString &v : values)
+        m_sourceCombo->addItem(v);
+    // 尽量保留用户当前选择（若该来源仍存在）
+    const int idx = m_sourceCombo->findText(keep);
+    m_sourceCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+    m_sourceCombo->blockSignals(false);
+}
+
+bool MainWindow::passResultFilter(const QStringList &cells, const QString &source,
+                                  const QString &severity) const
+{
+    // 关键字：忽略大小写，任一单元格包含关键字即通过
+    const QString kw = m_filterEdit->text().trimmed();
+    if (!kw.isEmpty())
+    {
+        bool hit = false;
+        for (const QString &c : cells)
+        {
+            if (c.contains(kw, Qt::CaseInsensitive))
+            {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit)
+            return false;
+    }
+
+    // 来源：非「全部来源」且提供了来源文本时按完全相等判定
+    const QString srcSel = m_sourceCombo->currentText();
+    if (!source.isEmpty() && srcSel != QStringLiteral("全部来源") && source != srcSel)
+        return false;
+
+    // 风险等级：非「全部」且提供了风险文本时按完全相等判定
+    const QString sevSel = m_severityCombo->currentText();
+    if (!severity.isEmpty() && sevSel != QStringLiteral("全部") && severity != sevSel)
+        return false;
+
+    return true;
 }
 
 // ---------------- 导出 ----------------
@@ -727,18 +974,31 @@ void MainWindow::onExportCsv()
     section(QStringLiteral("优先级总览"));
     out << "主机/IP,类别,发现,来源,危险级别,评分,依据\n";
     for (const AssetSummary &s : m_summary)
+    {
+        const QStringList cells = {s.host.isEmpty() ? s.ip : s.host, s.category, s.value,
+                                   s.source, s.severity, QString::number(s.score), s.evidence};
+        if (!passResultFilter(cells, s.source, s.severity))
+            continue;
         out << csvEscape(s.host.isEmpty() ? s.ip : s.host) << ',' << csvEscape(s.category) << ','
             << csvEscape(s.value) << ',' << csvEscape(s.source) << ',' << csvEscape(s.severity) << ','
             << s.score << ',' << csvEscape(s.evidence) << '\n';
+    }
 
     section(QStringLiteral("子域名"));
     out << "主机,IP,来源\n";
     for (const DomainAsset &d : m_subdomains)
+    {
+        const QStringList cells = {d.host, d.ip, d.source};
+        if (!passResultFilter(cells, d.source, QString()))
+            continue;
         out << csvEscape(d.host) << ',' << csvEscape(d.ip) << ',' << csvEscape(d.source) << '\n';
+    }
 
     section(QStringLiteral("资产信息"));
     out << "类别,项目,值\n";
     for (int r = 0; r < m_assetTable->rowCount(); ++r) {
+        if (m_assetTable->isRowHidden(r))
+            continue;
         QStringList cols;
         for (int c = 0; c < 3; ++c)
             cols << (m_assetTable->item(r, c) ? m_assetTable->item(r, c)->text() : QString());
@@ -749,43 +1009,81 @@ void MainWindow::onExportCsv()
     section(QStringLiteral("开放端口"));
     out << "主机,端口,服务,Banner\n";
     for (const PortResult &p : m_ports)
+    {
+        const QStringList cells = {p.host, QString::number(p.port), p.service, p.banner};
+        if (!passResultFilter(cells, QString(), QString()))
+            continue;
         out << csvEscape(p.host) << ',' << p.port << ',' << csvEscape(p.service) << ','
             << csvEscape(p.banner) << '\n';
+    }
 
     section(QStringLiteral("CDN / 资产"));
     out << "主机,IP,类别,厂商,CNAME,源站候选,置信度,依据\n";
     for (const CdnRecord &c : m_cdnRecords)
+    {
+        const QStringList cells = {c.host, c.ip, c.category, c.vendor, c.cname, c.realIp,
+                                   QString::number(c.confidence), c.reason};
+        if (!passResultFilter(cells, QString(), QString()))
+            continue;
         out << csvEscape(c.host) << ',' << csvEscape(c.ip) << ',' << csvEscape(c.category) << ','
             << csvEscape(c.vendor) << ',' << csvEscape(c.cname) << ',' << csvEscape(c.realIp) << ','
             << c.confidence << ',' << csvEscape(c.reason) << '\n';
+    }
 
     section(QStringLiteral("Web 指纹"));
     out << "URL,状态,标题,Server,X-Powered-By,指纹,WAF,漏洞线索(仅供参考),危险级别\n";
     for (const WebFingerprint &w : m_fingerprints)
+    {
+        const QStringList cells = {w.url, QString::number(w.statusCode), w.title, w.server,
+                                   w.poweredBy, w.technologies, w.waf, w.vulnHint};
+        if (!passResultFilter(cells, QString(), w.severity))
+            continue;
         out << csvEscape(w.url) << ',' << w.statusCode << ',' << csvEscape(w.title) << ','
             << csvEscape(w.server) << ',' << csvEscape(w.poweredBy) << ','
             << csvEscape(w.technologies) << ',' << csvEscape(w.waf) << ','
             << csvEscape(w.vulnHint) << ',' << csvEscape(w.severity) << '\n';
+    }
 
     section(QStringLiteral("目录探测"));
     out << "URL,状态,长度,类型,备注,危险级别\n";
     for (const DirRecord &d : m_dirs)
+    {
+        const QStringList cells = {d.url, QString::number(d.statusCode), QString::number(d.length),
+                                   d.contentType, d.note};
+        if (!passResultFilter(cells, QString(), d.severity))
+            continue;
         out << csvEscape(d.url) << ',' << d.statusCode << ',' << d.length << ','
             << csvEscape(d.contentType) << ',' << csvEscape(d.note) << ','
             << csvEscape(d.severity) << '\n';
+    }
 
     section(QStringLiteral("URL"));
-    out << "URL,状态,类型,长度,来源\n";
+    out << "URL,强度,置信度,状态,类型,长度,来源\n";
     for (const UrlRecord &u : m_urls)
-        out << csvEscape(u.url) << ',' << u.statusCode << ',' << csvEscape(u.contentType) << ','
+    {
+        const QString strength = u.strength.isEmpty() ? QStringLiteral("信息") : u.strength;
+        const QStringList cells = {u.url, strength, QString::number(u.confidence),
+                                   QString::number(u.statusCode), u.contentType,
+                                   QString::number(u.length), u.source};
+        if (!passResultFilter(cells, u.source, strength))
+            continue;
+        out << csvEscape(u.url) << ',' << csvEscape(strength) << ',' << u.confidence << ','
+            << u.statusCode << ',' << csvEscape(u.contentType) << ','
             << u.length << ',' << csvEscape(u.source) << '\n';
+    }
 
     section(QStringLiteral("接口/暴露面"));
     out << "URL,方法,来源,状态,参数,风险,备注\n";
     for (const ApiEndpoint &e : m_endpoints)
+    {
+        const QStringList cells = {e.url, e.method, e.source, QString::number(e.statusCode),
+                                   e.params, e.severity, e.note};
+        if (!passResultFilter(cells, e.source, e.severity))
+            continue;
         out << csvEscape(e.url) << ',' << csvEscape(e.method) << ',' << csvEscape(e.source) << ','
             << e.statusCode << ',' << csvEscape(e.params) << ',' << csvEscape(e.severity) << ','
             << csvEscape(e.note) << '\n';
+    }
 
     f.close();
     QMessageBox::information(this, QStringLiteral("导出完成"), QStringLiteral("已导出：%1").arg(file));
@@ -804,6 +1102,11 @@ void MainWindow::onExportJson()
 
     QJsonArray summaryArr;
     for (const AssetSummary &s : m_summary)
+    {
+        const QStringList cells = {s.host.isEmpty() ? s.ip : s.host, s.category, s.value,
+                                   s.source, s.severity, QString::number(s.score), s.evidence};
+        if (!passResultFilter(cells, s.source, s.severity))
+            continue;
         summaryArr.append(QJsonObject{{QStringLiteral("host"), s.host},
                                       {QStringLiteral("ip"), s.ip},
                                       {QStringLiteral("category"), s.category},
@@ -812,37 +1115,61 @@ void MainWindow::onExportJson()
                                       {QStringLiteral("severity"), s.severity},
                                       {QStringLiteral("score"), s.score},
                                       {QStringLiteral("evidence"), s.evidence}});
+    }
     root.insert(QStringLiteral("summary"), summaryArr);
 
     QJsonArray subs;
     for (const DomainAsset &d : m_subdomains)
+    {
+        const QStringList cells = {d.host, d.ip, d.source};
+        if (!passResultFilter(cells, d.source, QString()))
+            continue;
         subs.append(QJsonObject{{QStringLiteral("host"), d.host},
                                 {QStringLiteral("ip"), d.ip},
                                 {QStringLiteral("source"), d.source}});
+    }
     root.insert(QStringLiteral("subdomains"), subs);
 
     QJsonArray whoisArr;
     for (const WhoisInfo &w : m_whoisList)
+    {
+        const QStringList cells = {QStringLiteral("Whois"), w.domain, w.registrar, w.registrant,
+                                   w.creationDate, w.expiryDate, w.nameServers, w.status};
+        if (!passResultFilter(cells, QString(), QString()))
+            continue;
         whoisArr.append(QJsonObject{
             {QStringLiteral("domain"), w.domain}, {QStringLiteral("registrar"), w.registrar},
             {QStringLiteral("registrant"), w.registrant},
             {QStringLiteral("creationDate"), w.creationDate},
             {QStringLiteral("expiryDate"), w.expiryDate},
             {QStringLiteral("nameServers"), w.nameServers}, {QStringLiteral("status"), w.status}});
+    }
     root.insert(QStringLiteral("whois"), whoisArr);
 
     QJsonArray icpArr;
     for (const IcpInfo &i : m_icpList)
+    {
+        const QStringList cells = {QStringLiteral("备案"), i.domain, i.number, i.company,
+                                   i.nature, i.siteName, i.auditDate};
+        if (!passResultFilter(cells, QString(), QString()))
+            continue;
         icpArr.append(QJsonObject{{QStringLiteral("domain"), i.domain},
                                   {QStringLiteral("number"), i.number},
                                   {QStringLiteral("company"), i.company},
                                   {QStringLiteral("nature"), i.nature},
                                   {QStringLiteral("siteName"), i.siteName},
                                   {QStringLiteral("auditDate"), i.auditDate}});
+    }
     root.insert(QStringLiteral("icp"), icpArr);
 
     QJsonArray ipArr;
     for (const IpLocation &l : m_ipList)
+    {
+        const QStringList cells = {QStringLiteral("IP归属"), l.ip,      l.country, l.region,
+                                   l.city,                  l.isp,    l.org,     l.asn,
+                                   l.timezone};
+        if (!passResultFilter(cells, QString(), QString()))
+            continue;
         ipArr.append(QJsonObject{{QStringLiteral("ip"), l.ip},
                                  {QStringLiteral("country"), l.country},
                                  {QStringLiteral("region"), l.region},
@@ -851,18 +1178,29 @@ void MainWindow::onExportJson()
                                  {QStringLiteral("org"), l.org},
                                  {QStringLiteral("asn"), l.asn},
                                  {QStringLiteral("timezone"), l.timezone}});
+    }
     root.insert(QStringLiteral("ipLocation"), ipArr);
 
     QJsonArray portsArr;
     for (const PortResult &p : m_ports)
+    {
+        const QStringList cells = {p.host, QString::number(p.port), p.service, p.banner};
+        if (!passResultFilter(cells, QString(), QString()))
+            continue;
         portsArr.append(QJsonObject{{QStringLiteral("host"), p.host},
                                     {QStringLiteral("port"), p.port},
                                     {QStringLiteral("service"), p.service},
                                     {QStringLiteral("banner"), p.banner}});
+    }
     root.insert(QStringLiteral("ports"), portsArr);
 
     QJsonArray cdnArr;
     for (const CdnRecord &c : m_cdnRecords)
+    {
+        const QStringList cells = {c.host, c.ip, c.category, c.vendor, c.cname, c.realIp,
+                                   QString::number(c.confidence), c.reason};
+        if (!passResultFilter(cells, QString(), QString()))
+            continue;
         cdnArr.append(QJsonObject{{QStringLiteral("host"), c.host},
                                   {QStringLiteral("ip"), c.ip},
                                   {QStringLiteral("category"), c.category},
@@ -871,10 +1209,16 @@ void MainWindow::onExportJson()
                                   {QStringLiteral("realIp"), c.realIp},
                                   {QStringLiteral("confidence"), c.confidence},
                                   {QStringLiteral("reason"), c.reason}});
+    }
     root.insert(QStringLiteral("cdn"), cdnArr);
 
     QJsonArray fingerArr;
     for (const WebFingerprint &w : m_fingerprints)
+    {
+        const QStringList cells = {w.url, QString::number(w.statusCode), w.title, w.server,
+                                   w.poweredBy, w.technologies, w.waf, w.vulnHint};
+        if (!passResultFilter(cells, QString(), w.severity))
+            continue;
         fingerArr.append(QJsonObject{{QStringLiteral("url"), w.url},
                                      {QStringLiteral("status"), w.statusCode},
                                      {QStringLiteral("title"), w.title},
@@ -884,29 +1228,51 @@ void MainWindow::onExportJson()
                                      {QStringLiteral("waf"), w.waf},
                                      {QStringLiteral("vulnHint"), w.vulnHint},
                                      {QStringLiteral("severity"), w.severity}});
+    }
     root.insert(QStringLiteral("fingerprints"), fingerArr);
 
     QJsonArray dirArr;
     for (const DirRecord &d : m_dirs)
+    {
+        const QStringList cells = {d.url, QString::number(d.statusCode), QString::number(d.length),
+                                   d.contentType, d.note};
+        if (!passResultFilter(cells, QString(), d.severity))
+            continue;
         dirArr.append(QJsonObject{{QStringLiteral("url"), d.url},
                                   {QStringLiteral("status"), d.statusCode},
                                   {QStringLiteral("length"), d.length},
                                   {QStringLiteral("contentType"), d.contentType},
                                   {QStringLiteral("note"), d.note},
                                   {QStringLiteral("severity"), d.severity}});
+    }
     root.insert(QStringLiteral("directories"), dirArr);
 
     QJsonArray urlArr;
     for (const UrlRecord &u : m_urls)
+    {
+        const QString strength = u.strength.isEmpty() ? QStringLiteral("信息") : u.strength;
+        const QStringList cells = {u.url, strength, QString::number(u.confidence),
+                                   QString::number(u.statusCode), u.contentType,
+                                   QString::number(u.length), u.source};
+        if (!passResultFilter(cells, u.source, strength))
+            continue;
         urlArr.append(QJsonObject{{QStringLiteral("url"), u.url},
+                                  {QStringLiteral("strength"), strength},
+                                  {QStringLiteral("confidence"), u.confidence},
                                   {QStringLiteral("status"), u.statusCode},
                                   {QStringLiteral("contentType"), u.contentType},
                                   {QStringLiteral("length"), u.length},
                                   {QStringLiteral("source"), u.source}});
+    }
     root.insert(QStringLiteral("urls"), urlArr);
 
     QJsonArray endpointArr;
     for (const ApiEndpoint &e : m_endpoints)
+    {
+        const QStringList cells = {e.url, e.method, e.source, QString::number(e.statusCode),
+                                   e.params, e.severity, e.note};
+        if (!passResultFilter(cells, e.source, e.severity))
+            continue;
         endpointArr.append(QJsonObject{{QStringLiteral("url"), e.url},
                                        {QStringLiteral("method"), e.method},
                                        {QStringLiteral("source"), e.source},
@@ -914,6 +1280,7 @@ void MainWindow::onExportJson()
                                        {QStringLiteral("params"), e.params},
                                        {QStringLiteral("severity"), e.severity},
                                        {QStringLiteral("note"), e.note}});
+    }
     root.insert(QStringLiteral("endpoints"), endpointArr);
 
     QFile f(file);
@@ -941,7 +1308,8 @@ void MainWindow::onAbout()
             "<li>Web 指纹识别：标题、Server、中间件、CMS、框架，附 WAF 标注与版本漏洞线索（仅供参考）</li>"
             "<li>接口 / 暴露面分析：Swagger / OpenAPI 文档解析、Actuator、.git/.env 等敏感文件与表单参数发现</li>"
             "<li>目录与敏感路径探测：内置字典并发探测、通配响应检测</li>"
-            "<li>爬虫与链接收集：广度优先抓取，提取链接 / JS 资产，并从 JS 中提取 API 接口与敏感信息</li>"
+            "<li>爬虫与 JS 扫描：广度优先抓取，提取链接 / JS 资产，并从页面与 JS 中提取接口路径、请求参数名、"
+            "硬编码密钥凭据、SourceMap 引用与信息泄露线索（邮箱 / 手机号 / 内网 IP / 子域名）</li>"
             "<li>优先级总览：融合端口 / 指纹 / 敏感路径 / 接口等发现，按危险级别与评分排序，快速定位重点</li>"
             "</ul>"
             "<p style=\"color:#c0392b;\">仅限用于已获得合法授权的安全测试与 SRC 众测场景，"

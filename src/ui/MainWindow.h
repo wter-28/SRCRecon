@@ -10,6 +10,7 @@ class QLineEdit;
 class QSpinBox;
 class QCheckBox;
 class QPushButton;
+class QComboBox;
 class QTabWidget;
 class QTableWidget;
 class QPlainTextEdit;
@@ -73,6 +74,13 @@ private:
     void refreshAssetTable();
     void appendLog(const QString &level, const QString &text);
 
+    // 结果过滤：关键字 / 来源类别 / 风险等级
+    void applyResultFilter();
+    void refreshSourceOptions();
+    // 结果过滤判定口径（供表格过滤与导出共用）：空来源 / 空风险表示该项不限制
+    bool passResultFilter(const QStringList &cells, const QString &source,
+                          const QString &severity) const;
+
     // 输入控件
     QLineEdit *m_targetEdit = nullptr;
     QCheckBox *m_demoCheck = nullptr;
@@ -93,6 +101,8 @@ private:
     QSpinBox *m_crawlDepthSpin = nullptr;
     QCheckBox *m_crawlExternalCheck = nullptr;
     QLineEdit *m_icpApiEdit = nullptr;
+    QCheckBox *m_noiseCheck = nullptr;
+    QComboBox *m_minStrengthCombo = nullptr;  // 最低证据强度阈值
     QPushButton *m_startBtn = nullptr;
     QPushButton *m_stopBtn = nullptr;
 
@@ -111,6 +121,13 @@ private:
 
     QLabel *m_stageLabel = nullptr;
     QProgressBar *m_progress = nullptr;
+
+    // 结果过滤栏控件
+    QLineEdit *m_filterEdit = nullptr;
+    QComboBox *m_sourceCombo = nullptr;
+    QComboBox *m_severityCombo = nullptr;
+    QPushButton *m_filterResetBtn = nullptr;
+    QLabel *m_filterInfoLabel = nullptr;
 
     ReconEngine *m_engine = nullptr;
 

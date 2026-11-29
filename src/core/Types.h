@@ -100,7 +100,9 @@ struct UrlRecord {
     int statusCode = 0;
     QString contentType;
     qint64 length = 0;
-    QString source;  // 爬虫页面 / JS文件 / 表单
+    QString source;      // 爬虫页面 / JS文件 / 表单
+    QString strength;    // 证据强度：高 / 中 / 低 / 信息。高=确凿凭据，中=明确线索，低=推测线索，信息=普通资产
+    int     confidence = 0; // 置信度 0-100，与 strength 对应，便于排序与过滤
 };
 
 /// 接口 / 暴露面分析结果

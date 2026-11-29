@@ -37,6 +37,8 @@ set(SRC_RECON_SOURCES
     src/core/JsExtract.cpp
     src/core/ExposureDetect.h
     src/core/ExposureDetect.cpp
+    src/core/NoiseFilter.h
+    src/core/NoiseFilter.cpp
     src/core/AssetRank.h
     src/core/AssetRank.cpp
     src/core/ReconEngine.h

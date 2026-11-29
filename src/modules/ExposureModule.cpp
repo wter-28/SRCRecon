@@ -14,6 +14,7 @@
 
 #include "core/ExposureDetect.h"
 #include "core/NetUtil.h"
+#include "core/NoiseFilter.h"
 
 namespace src {
 
@@ -227,11 +228,18 @@ void ExposureModule::run(ModuleContext &ctx)
     QSet<QString> seen;
     ApiEndpointList hits;
     std::atomic<int> done{0};
+    std::atomic<int> noiseFiltered{0};  // 智能降噪：被过滤的噪声条目数
     const int total = probes.size() + targets.size();
 
     auto push = [&](const ApiEndpoint &e) {
         if (e.url.isEmpty())
             return;
+        // 智能降噪：噪声接口 / 探测结果不入库
+        if (o.noiseFilter && noise::isNoiseUrl(e.url))
+        {
+            ++noiseFiltered;
+            return;
+        }
         QMutexLocker locker(&mtx);
         const QString key = e.method + QLatin1Char('|') + e.url;
         if (seen.contains(key))
@@ -376,6 +384,8 @@ void ExposureModule::run(ModuleContext &ctx)
     });
 
     ctx.addEndpoints(hits);
+    if (o.noiseFilter && noiseFiltered.load() > 0)
+        ctx.info(QStringLiteral("智能降噪：已过滤 %1 条噪声条目").arg(noiseFiltered.load()));
     ctx.ok(QStringLiteral("接口/暴露面分析完成，共记录 %1 条接口/敏感面").arg(hits.size()));
 }
 
