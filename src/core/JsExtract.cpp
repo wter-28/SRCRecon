@@ -1,4 +1,5 @@
 #include "core/JsExtract.h"
+#include "core/NoiseFilter.h"
 
 #include <QRegularExpression>
 #include <QRegularExpressionMatchIterator>
@@ -30,6 +31,11 @@ QString toAbsolute(const QString &baseUrl, const QString &raw)
 {
     const QString v = raw.trimmed();
     if (v.isEmpty())
+        return QString();
+
+    // 模板变量占位（${API} / {{base}}）不是可直接请求的地址
+    if (v.contains(QStringLiteral("${")) || v.contains(QStringLiteral("{{"))
+        || v.contains(QStringLiteral("process.env.")))
         return QString();
 
     const QString low = v.toLower();
@@ -127,7 +133,9 @@ const QStringList &badMailDomain()
         QStringLiteral("example.com"), QStringLiteral("example.org"),
         QStringLiteral("example.net"), QStringLiteral("test.com"),
         QStringLiteral("domain.com"), QStringLiteral("yourdomain.com"),
-        QStringLiteral("email.com"), QStringLiteral("sentry.io")
+        QStringLiteral("email.com"), QStringLiteral("sentry.io"),
+        QStringLiteral("test.cn"), QStringLiteral("example.cn"),
+        QStringLiteral("xxx.com"), QStringLiteral("aaa.com")
     };
     return list;
 }
@@ -493,16 +501,25 @@ QVector<Finding> extractSecretsGraded(const QByteArray &body)
 
     for (const Rule &rule : rules)
     {
-        const QString strength = strengthOfSecret(rule.label);
-        const int conf = confidenceOf(strength);
         QRegularExpressionMatchIterator it = rule.re.globalMatch(text);
         while (it.hasNext())
         {
-            const QString item = QStringLiteral("%1 = %2").arg(rule.label, it.next().captured(1));
+            const QString value = it.next().captured(1);
+            const QString item = QStringLiteral("%1 = %2").arg(rule.label, value);
             if (seen.contains(item))
                 continue;
+            // 噪声值（占位 / 模板变量 / 重复字符）直接丢弃
+            if (noise::isNoiseValue(item))
+                continue;
+
+            QString strength = strengthOfSecret(rule.label);
+            // 测试 / 沙箱密钥降级：sk_test_ / pk_test_ / rk_test_ 等不是可用的生产凭据
+            const QString low = value.toLower();
+            if (low.contains(QStringLiteral("_test_")) || low.contains(QStringLiteral("sandbox"))
+                || low.contains(QStringLiteral("example")))
+                strength = QStringLiteral("低");
             seen.insert(item);
-            out.push_back(Finding(item, strength, conf));
+            out.push_back(Finding(item, strength, confidenceOf(strength)));
         }
     }
 
@@ -526,6 +543,8 @@ QVector<Finding> extractSecretsGraded(const QByteArray &body)
         name.remove(QLatin1Char('`'));
         const QString item = QStringLiteral("%1 = %2").arg(name, m.captured(1));
         if (seen.contains(item))
+            continue;
+        if (noise::isNoiseValue(item))
             continue;
         seen.insert(item);
         // 键名带 secret/key/token 等强语义时提升为中，其余为低
@@ -591,12 +610,22 @@ QVector<Finding> extractInfoLeaksGraded(const QByteArray &body, const QString &b
     while (lan.hasNext())
         push(QStringLiteral("内网IP: "), lan.next().captured(0), QStringLiteral("中"));
 
-    // 手机号：格式唯一，中
+    // 手机号：格式唯一，中；但过滤常见文档示例号
+    static const QSet<QString> demoPhones = {
+        QStringLiteral("13800138000"), QStringLiteral("13900000000"),
+        QStringLiteral("12345678901"), QStringLiteral("11111111111"),
+        QStringLiteral("18888888888"), QStringLiteral("15000000000")
+    };
     static const QRegularExpression phoneRe(
         QStringLiteral("(?<![0-9])1[3-9][0-9]{9}(?![0-9])"));
     QRegularExpressionMatchIterator phone = phoneRe.globalMatch(text);
     while (phone.hasNext())
-        push(QStringLiteral("手机号: "), phone.next().captured(0), QStringLiteral("中"));
+    {
+        const QString v = phone.next().captured(0);
+        if (demoPhones.contains(v))
+            continue;
+        push(QStringLiteral("手机号: "), v, QStringLiteral("中"));
+    }
 
     // 邮箱：可能是公开联系邮箱，低
     static const QRegularExpression mailRe(

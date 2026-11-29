@@ -30,7 +30,15 @@ const QStringList &thirdPartyHosts()
         QStringLiteral("w3.org"),
         QStringLiteral("schema.org"),
         QStringLiteral("gravatar.com"),
-        QStringLiteral("cloudflare.com")
+        QStringLiteral("cloudflare.com"),
+        // 国内统计 / 推送 / 广告 SDK 域名：与目标资产无关，收集进来只会淹没结果
+        QStringLiteral("hm.baidu.com"),       // 百度统计
+        QStringLiteral("cnzz.com"),           // 友盟/CNZZ 统计
+        QStringLiteral("umeng.com"),          // 友盟
+        QStringLiteral("51.la"),              // 我要啦统计
+        QStringLiteral("bdstatic.com"),       // 百度静态资源
+        QStringLiteral("baidustatic.com"),
+        QStringLiteral("gtimg.com")           // 腾讯统计静态资源
     };
     return list;
 }
@@ -63,7 +71,10 @@ const QSet<QString> &placeholderWords()
         QStringLiteral("your_value_here"), QStringLiteral("sample"), QStringLiteral("demo"),
         QStringLiteral("dummy"),     QStringLiteral("test"),       QStringLiteral("todo"),
         QStringLiteral("fixme"),     QStringLiteral("xxxxxx"),     QStringLiteral("******"),
-        QStringLiteral("000000")
+        QStringLiteral("000000"),    QStringLiteral("your_key"),   QStringLiteral("your_token"),
+        QStringLiteral("your_secret"), QStringLiteral("your_api_key"),
+        QStringLiteral("api_key_here"), QStringLiteral("token_here"),
+        QStringLiteral("insert_key_here"), QStringLiteral("replace_me")
     };
     return set;
 }
@@ -207,6 +218,16 @@ bool isNoiseValue(const QString &value)
 
     // 大小写不敏感地命中占位词
     if (placeholderWords().contains(v.toLower()))
+        return true;
+
+    // 模板变量 / 环境变量引用：不是真实凭据或数据
+    // 形如 ${API_KEY} / {{ token }} / <%= secret %> / process.env.TOKEN /
+    // import.meta.env.VITE_KEY / %s / {{$var}} 等
+    if (v.contains(QStringLiteral("${")) || v.contains(QStringLiteral("{{"))
+        || v.contains(QStringLiteral("<%")) || v.contains(QStringLiteral("%%"))
+        || v.contains(QStringLiteral("process.env.")) || v.contains(QStringLiteral("import.meta.env."))
+        || v.contains(QStringLiteral("os.environ")) || v.contains(QStringLiteral("getenv("))
+        || (v.contains(QLatin1Char('%')) && v.size() <= 8))
         return true;
 
     // 整串为同一字符的重复，如 aaaaaa / 111111
