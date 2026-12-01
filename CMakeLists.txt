@@ -66,6 +66,7 @@ set(SRC_RECON_SOURCES
 
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/Theme.h
 )
 
 # 默认生成无控制台的 GUI 程序；-DSRC_RECON_CONSOLE=ON 可保留控制台便于调试
@@ -78,6 +79,9 @@ else()
 endif()
 
 target_include_directories(SRCRecon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# 把工程版本注入代码，避免窗口标题 / 关于对话框与 CMakeLists 版本不一致
+target_compile_definitions(SRCRecon PRIVATE SRC_RECON_VERSION="${PROJECT_VERSION}")
 
 target_link_libraries(SRCRecon PRIVATE
     Qt6::Core

@@ -4,12 +4,18 @@
 #include "core/Types.h"
 #include "ui/MainWindow.h"
 
+// 版本号由 CMakeLists 的 project(VERSION) 注入，避免多处硬编码导致不一致
+#ifndef SRC_RECON_VERSION
+#define SRC_RECON_VERSION "0.0.0"
+#endif
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("SRCRecon"));
+    QApplication::setApplicationDisplayName(QStringLiteral("SRCRecon"));
     QApplication::setOrganizationName(QStringLiteral("SRCRecon"));
-    QApplication::setApplicationVersion(QStringLiteral("1.2.0"));
+    QApplication::setApplicationVersion(QStringLiteral(SRC_RECON_VERSION));
 
     // 注册自定义类型，保证跨线程队列信号可以正常投递
     qRegisterMetaType<src::DomainAsset>("src::DomainAsset");
@@ -33,7 +39,7 @@ int main(int argc, char *argv[])
 
     QFont font = app.font();
     font.setFamily(QStringLiteral("Microsoft YaHei UI"));
-    font.setPointSize(9);
+    font.setPointSize(10);
     app.setFont(font);
 
     src::MainWindow window;

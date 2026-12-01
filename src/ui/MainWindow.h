@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QVector>
 
@@ -73,6 +74,8 @@ private:
     void updateTabTitles();
     void refreshAssetTable();
     void appendLog(const QString &level, const QString &text);
+    /// 按强度/风险文本给指定列的单元格着色（从 fromRow 起，便于增量调用）
+    void colorizeSeverity(QTableWidget *table, int column, int fromRow = 0);
 
     // 结果过滤：关键字 / 来源类别 / 风险等级
     void applyResultFilter();
@@ -121,7 +124,10 @@ private:
     QPlainTextEdit *m_logView = nullptr;
 
     QLabel *m_stageLabel = nullptr;
+    QLabel *m_targetLabel = nullptr;
+    QLabel *m_elapsedLabel = nullptr;
     QProgressBar *m_progress = nullptr;
+    QElapsedTimer m_elapsed;
 
     // 结果过滤栏控件
     QLineEdit *m_filterEdit = nullptr;

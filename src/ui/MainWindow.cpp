@@ -1,12 +1,14 @@
 #include "ui/MainWindow.h"
 
 #include <QApplication>
+#include <QBrush>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
 #include <QFile>
 #include <QFileDialog>
+#include <QFont>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -35,6 +37,7 @@
 
 #include "core/ReconEngine.h"
 #include "core/Settings.h"
+#include "ui/Theme.h"
 
 namespace src {
 
@@ -63,8 +66,9 @@ QTableWidget *makeTable(QWidget *parent, const QStringList &headers)
     t->setAlternatingRowColors(true);
     t->setSortingEnabled(false);
     t->verticalHeader()->setVisible(false);
-    t->verticalHeader()->setDefaultSectionSize(22);
+    t->verticalHeader()->setDefaultSectionSize(24);
     t->horizontalHeader()->setStretchLastSection(true);
+    t->horizontalHeader()->setMinimumSectionSize(70);
     t->horizontalHeader()->setHighlightSections(false);
     return t;
 }
@@ -98,6 +102,20 @@ QString fmtSize(qint64 n)
     return n > 0 ? QString::number(n) : QStringLiteral("-");
 }
 
+/// 耗时的人类可读格式
+QString fmtDuration(qint64 ms)
+{
+    if (ms < 1000)
+        return QStringLiteral("%1 ms").arg(qMax<qint64>(0, ms));
+    const qint64 s = ms / 1000;
+    if (s < 60)
+        return QStringLiteral("%1 秒").arg(s);
+    const qint64 m = s / 60;
+    if (m < 60)
+        return QStringLiteral("%1 分 %2 秒").arg(m).arg(s % 60);
+    return QStringLiteral("%1 时 %2 分").arg(m / 60).arg(m % 60);
+}
+
 /// 各结果表「来源」列索引（-1 表示该表没有来源列），与选项卡 0..8 顺序一致
 int sourceColumnOf(int tabIndex)
 {
@@ -113,9 +131,10 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_engine(new ReconEngine(this))
 {
     // 标题随应用版本动态生成，避免与 applicationVersion 不一致
-    setWindowTitle(QStringLiteral("SRC 信息收集工具  v%1")
+    setWindowTitle(QStringLiteral("SRCRecon · SRC 信息收集工具 v%1")
                        .arg(QApplication::applicationVersion()));
-    resize(1360, 820);
+    resize(1400, 860);
+    setStyleSheet(theme::appStyleSheet());
 
     buildMenu();
     buildUi();
@@ -193,16 +212,29 @@ void MainWindow::buildUi()
     splitter->addWidget(buildResultTabs());
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({360, 1000});
+    splitter->setSizes({380, 1020});
+    splitter->setChildrenCollapsible(false);
     setCentralWidget(splitter);
 
-    m_stageLabel = new QLabel(QStringLiteral("就绪"));
+    m_stageLabel = new QLabel(QStringLiteral("就绪，等待开始"));
+    m_stageLabel->setObjectName(QStringLiteral("statusHint"));
+
+    m_targetLabel = new QLabel(QStringLiteral("目标：—"));
+    m_targetLabel->setObjectName(QStringLiteral("statusHint"));
+    m_targetLabel->setMaximumWidth(300);
+
+    m_elapsedLabel = new QLabel(QStringLiteral("耗时：—"));
+    m_elapsedLabel->setObjectName(QStringLiteral("statusHint"));
+
     m_progress = new QProgressBar;
-    m_progress->setFixedWidth(240);
+    m_progress->setFixedWidth(220);
     m_progress->setRange(0, 100);
     m_progress->setValue(0);
+    m_progress->setTextVisible(true);
 
     statusBar()->addWidget(m_stageLabel, 1);
+    statusBar()->addPermanentWidget(m_targetLabel);
+    statusBar()->addPermanentWidget(m_elapsedLabel);
     statusBar()->addPermanentWidget(m_progress);
 }
 
@@ -227,21 +259,49 @@ QWidget *MainWindow::buildSidePanel()
     // ---- 模块 ----
     auto *modBox = new QGroupBox(QStringLiteral("收集模块"));
     auto *mv = new QVBoxLayout(modBox);
-    m_cbSub = new QCheckBox(QStringLiteral("子域名枚举（CT 日志 + 字典）"));
+    mv->setSpacing(2);
+
+    auto addSection = [&](const QString &title) {
+        auto *lbl = new QLabel(title);
+        lbl->setObjectName(QStringLiteral("sectionTitle"));
+        mv->addWidget(lbl);
+    };
+
+    m_cbSub = new QCheckBox(QStringLiteral("子域名枚举（证书日志 + 字典）"));
+    m_cbSub->setToolTip(QStringLiteral("通过 crt.sh 证书透明日志与字典 DNS 爆破发现子域名，含泛解析检测"));
     m_cbCdn = new QCheckBox(QStringLiteral("CDN / WAF 识别与资产聚合"));
-    m_cbAsset = new QCheckBox(QStringLiteral("基础资产信息（Whois / 备案 / IP）"));
+    m_cbCdn->setToolTip(QStringLiteral("依据 CNAME 链与响应头签名判定厂商，识别源站候选并聚合资产"));
+    m_cbAsset = new QCheckBox(QStringLiteral("基础资产信息（Whois · 备案 · IP 归属）"));
+    m_cbAsset->setToolTip(QStringLiteral("查询域名 Whois、ICP 备案与 IP 归属地等注册信息"));
+
     m_cbPort = new QCheckBox(QStringLiteral("端口与服务扫描（按 IP 聚合）"));
-    m_cbFinger = new QCheckBox(QStringLiteral("Web 指纹识别（WAF / CVE 线索）"));
-    m_cbDir = new QCheckBox(QStringLiteral("目录 / 敏感路径探测"));
-    m_cbCrawl = new QCheckBox(QStringLiteral("爬虫 / JS 扫描（接口・密钥・SourceMap・信息泄露）"));
-    m_cbExposure = new QCheckBox(QStringLiteral("接口 / 暴露面分析"));
-    m_cbCtf = new QCheckBox(QStringLiteral("CTF 初步侦查（注释・flag・隐藏字段・源码泄露）"));
+    m_cbPort->setToolTip(QStringLiteral("按 IP 聚合去重后扫描常见端口或自定义范围，含 Banner 指纹识别"));
+    m_cbFinger = new QCheckBox(QStringLiteral("Web 指纹识别（WAF · CVE 线索）"));
+    m_cbFinger->setToolTip(QStringLiteral("识别标题、Server、中间件、CMS、框架与 WAF，并附版本漏洞线索（仅供参考）"));
+    m_cbDir = new QCheckBox(QStringLiteral("目录 / 敏感路径探测（约 360 条字典）"));
+    m_cbDir->setToolTip(QStringLiteral("内置字典并发探测源码泄露、备份文件、Actuator、Swagger 等，含软 404 过滤"));
+
+    m_cbCrawl = new QCheckBox(QStringLiteral("爬虫 / JS 扫描（接口 · 密钥 · 信息泄露）"));
+    m_cbCrawl->setToolTip(QStringLiteral("广度优先抓取页面与 JS，提取接口路径、参数名、硬编码凭据、SourceMap 与信息泄露线索"));
+    m_cbExposure = new QCheckBox(QStringLiteral("接口 / 暴露面分析（Swagger · Actuator）"));
+    m_cbExposure->setToolTip(QStringLiteral("解析 Swagger / OpenAPI 文档，探测 Actuator、.git/.env 等敏感面与表单参数"));
+    m_cbCtf = new QCheckBox(QStringLiteral("CTF 初步侦查（flag · 注释 · 源码泄露）"));
     m_cbCtf->setToolTip(QStringLiteral(
-        "面向 Web CTF：提取页面/JS 注释与提示、flag 特征、隐藏字段、响应头，"
-        "并探测常见敏感文件（.git/HEAD、www.zip、备份文件、hint、.DS_Store 等）"));
-    for (QCheckBox *cb : {m_cbSub, m_cbCdn, m_cbAsset, m_cbPort, m_cbFinger, m_cbDir, m_cbCrawl,
-                          m_cbExposure, m_cbCtf})
+        "面向 Web CTF：提取页面/JS 注释与提示、flag 特征（含 base64）、隐藏字段、响应头，"
+        "探测 78 条 CTF 常见敏感路径，并解析 robots.txt / sitemap.xml 追加探测"));
+
+    addSection(QStringLiteral("基础资产"));
+    for (QCheckBox *cb : {m_cbSub, m_cbCdn, m_cbAsset})
         mv->addWidget(cb);
+
+    addSection(QStringLiteral("探测与发现"));
+    for (QCheckBox *cb : {m_cbPort, m_cbFinger, m_cbDir})
+        mv->addWidget(cb);
+
+    addSection(QStringLiteral("内容分析"));
+    for (QCheckBox *cb : {m_cbCrawl, m_cbExposure, m_cbCtf})
+        mv->addWidget(cb);
+
     v->addWidget(modBox);
 
     // ---- 参数 ----
@@ -266,10 +326,11 @@ QWidget *MainWindow::buildSidePanel()
     auto *subRow = new QWidget;
     auto *subLay = new QHBoxLayout(subRow);
     subLay->setContentsMargins(0, 0, 0, 0);
+    subLay->setSpacing(6);
     m_subDictEdit = new QLineEdit;
     m_subDictEdit->setPlaceholderText(QStringLiteral("留空使用内置字典"));
-    auto *subBtn = new QPushButton(QStringLiteral("..."));
-    subBtn->setFixedWidth(30);
+    auto *subBtn = new QPushButton(QStringLiteral("浏览"));
+    subBtn->setFixedWidth(52);
     subLay->addWidget(m_subDictEdit);
     subLay->addWidget(subBtn);
     form->addRow(QStringLiteral("子域名字典"), subRow);
@@ -278,10 +339,11 @@ QWidget *MainWindow::buildSidePanel()
     auto *dirRow = new QWidget;
     auto *dirLay = new QHBoxLayout(dirRow);
     dirLay->setContentsMargins(0, 0, 0, 0);
+    dirLay->setSpacing(6);
     m_dirDictEdit = new QLineEdit;
     m_dirDictEdit->setPlaceholderText(QStringLiteral("留空使用内置字典"));
-    auto *dirBtn = new QPushButton(QStringLiteral("..."));
-    dirBtn->setFixedWidth(30);
+    auto *dirBtn = new QPushButton(QStringLiteral("浏览"));
+    dirBtn->setFixedWidth(52);
     dirLay->addWidget(m_dirDictEdit);
     dirLay->addWidget(dirBtn);
     form->addRow(QStringLiteral("目录字典"), dirRow);
@@ -296,9 +358,13 @@ QWidget *MainWindow::buildSidePanel()
     form->addRow(QStringLiteral("爬虫深度"), m_crawlDepthSpin);
 
     m_crawlExternalCheck = new QCheckBox(QStringLiteral("跟随站外链接"));
+    m_crawlExternalCheck->setToolTip(QStringLiteral("默认只抓取同域链接，开启后会跟随其他域名的链接（范围会明显扩大）"));
     form->addRow(QString(), m_crawlExternalCheck);
 
-    m_noiseCheck = new QCheckBox(QStringLiteral("智能降噪过滤（自动剔除无效/第三方噪声）"));
+    m_noiseCheck = new QCheckBox(QStringLiteral("智能降噪（剔除第三方 · 占位 · 静态资源）"));
+    m_noiseCheck->setToolTip(QStringLiteral(
+        "自动剔除第三方统计/CDN 公共域名、占位示例值（如 your_api_key、${TOKEN}）、"
+        "静态资源与无意义重复值，减少无价值结果"));
     form->addRow(QString(), m_noiseCheck);
 
     m_minStrengthCombo = new QComboBox;
@@ -317,13 +383,17 @@ QWidget *MainWindow::buildSidePanel()
     v->addWidget(paramBox);
 
     m_demoCheck = new QCheckBox(QStringLiteral("演示模式（不发起真实请求）"));
+    m_demoCheck->setToolTip(QStringLiteral("勾选后完全不联网，使用内置数据演示各模块效果，适合首次体验"));
     v->addWidget(m_demoCheck);
 
     auto *btnRow = new QHBoxLayout;
+    btnRow->setSpacing(8);
     m_startBtn = new QPushButton(QStringLiteral("开始收集"));
-    m_startBtn->setMinimumHeight(34);
+    m_startBtn->setObjectName(QStringLiteral("primaryBtn"));
+    m_startBtn->setMinimumHeight(36);
     m_stopBtn = new QPushButton(QStringLiteral("停止"));
-    m_stopBtn->setMinimumHeight(34);
+    m_stopBtn->setObjectName(QStringLiteral("dangerBtn"));
+    m_stopBtn->setMinimumHeight(36);
     btnRow->addWidget(m_startBtn, 2);
     btnRow->addWidget(m_stopBtn, 1);
     v->addLayout(btnRow);
@@ -345,27 +415,35 @@ QWidget *MainWindow::buildResultTabs()
 
     // ---- 结果过滤栏（位于选项卡上方）----
     auto *filterRow = new QHBoxLayout;
+    filterRow->setSpacing(8);
     m_filterEdit = new QLineEdit;
-    m_filterEdit->setPlaceholderText(QStringLiteral("关键字过滤"));
+    m_filterEdit->setPlaceholderText(QStringLiteral("关键字过滤：URL / 主机 / 备注 / Banner"));
     m_filterEdit->setClearButtonEnabled(true);
+    m_filterEdit->setToolTip(QStringLiteral("对当前选项卡内所有列做包含匹配，仅影响展示与导出"));
     filterRow->addWidget(m_filterEdit, 2);
 
     m_sourceCombo = new QComboBox;
     m_sourceCombo->addItem(QStringLiteral("全部来源"));
+    m_sourceCombo->setMinimumWidth(130);
+    m_sourceCombo->setToolTip(QStringLiteral("按来源筛选，例如爬虫页面 / JS接口 / 敏感信息 / CTF-flag"));
     filterRow->addWidget(m_sourceCombo);
 
     m_severityCombo = new QComboBox;
-    m_severityCombo->addItem(QStringLiteral("全部"));
+    m_severityCombo->addItem(QStringLiteral("全部风险"));
     m_severityCombo->addItem(QStringLiteral("高"));
     m_severityCombo->addItem(QStringLiteral("中"));
     m_severityCombo->addItem(QStringLiteral("低"));
     m_severityCombo->addItem(QStringLiteral("信息"));
+    m_severityCombo->setMinimumWidth(100);
+    m_severityCombo->setToolTip(QStringLiteral("按风险 / 证据强度等级精确筛选"));
     filterRow->addWidget(m_severityCombo);
 
-    m_filterResetBtn = new QPushButton(QStringLiteral("重置"));
+    m_filterResetBtn = new QPushButton(QStringLiteral("重置筛选"));
+    m_filterResetBtn->setToolTip(QStringLiteral("清空关键字、来源与风险条件"));
     filterRow->addWidget(m_filterResetBtn);
 
     m_filterInfoLabel = new QLabel(QStringLiteral("显示 0 / 0 行"));
+    m_filterInfoLabel->setObjectName(QStringLiteral("hintLabel"));
     filterRow->addWidget(m_filterInfoLabel);
     filterRow->addStretch();
     v->addLayout(filterRow);
@@ -401,20 +479,20 @@ QWidget *MainWindow::buildResultTabs()
                                        QStringLiteral("备注")});
 
     m_logView = new QPlainTextEdit(this);
+    m_logView->setObjectName(QStringLiteral("logView"));
     m_logView->setReadOnly(true);
     m_logView->setMaximumBlockCount(5000);
-    m_logView->setStyleSheet(QStringLiteral("font-family:Consolas,'Microsoft YaHei';font-size:12px;"));
 
     // 「优先级总览」置于首个选项卡，便于第一时间查看高价值目标
     m_tabs->addTab(m_summaryTable, QStringLiteral("优先级总览"));
     m_tabs->addTab(m_subTable, QStringLiteral("子域名"));
     m_tabs->addTab(m_assetTable, QStringLiteral("资产信息"));
-    m_tabs->addTab(m_cdnTable, QStringLiteral("CDN/资产"));
+    m_tabs->addTab(m_cdnTable, QStringLiteral("CDN / 资产"));
     m_tabs->addTab(m_portTable, QStringLiteral("端口"));
     m_tabs->addTab(m_fingerTable, QStringLiteral("Web 指纹"));
     m_tabs->addTab(m_dirTable, QStringLiteral("目录探测"));
-    m_tabs->addTab(m_urlTable, QStringLiteral("URL"));
-    m_tabs->addTab(m_endpointTable, QStringLiteral("接口/暴露面"));
+    m_tabs->addTab(m_urlTable, QStringLiteral("URL / 线索"));
+    m_tabs->addTab(m_endpointTable, QStringLiteral("接口 / 暴露面"));
     m_tabs->addTab(m_logView, QStringLiteral("运行日志"));
     v->addWidget(m_tabs);
 
@@ -516,6 +594,9 @@ void MainWindow::onStart()
     settings::setIcpApiUrl(opt.icpApiUrl);
 
     clearResults();
+    m_targetLabel->setText(QStringLiteral("目标：%1").arg(opt.host));
+    m_elapsed.start();
+    m_elapsedLabel->setText(QStringLiteral("耗时：进行中"));
     m_tabs->setCurrentIndex(9);  // 切到「运行日志」查看实时进度
     appendLog(QStringLiteral("info"), QStringLiteral("任务启动：%1").arg(opt.rawTarget));
     m_engine->start(opt);
@@ -571,35 +652,57 @@ void MainWindow::clearResults()
 
     m_logView->clear();
     m_progress->setValue(0);
+    if (m_elapsedLabel)
+        m_elapsedLabel->setText(QStringLiteral("耗时：—"));
     updateTabTitles();
     applyResultFilter();
 }
 
 void MainWindow::updateTabTitles()
 {
-    m_tabs->setTabText(0, QStringLiteral("优先级总览 (%1)").arg(m_summary.size()));
-    m_tabs->setTabText(1, QStringLiteral("子域名 (%1)").arg(m_subdomains.size()));
-    m_tabs->setTabText(2, QStringLiteral("资产信息 (%1)")
-                              .arg(m_whoisList.size() + m_icpList.size() + m_ipList.size()));
-    m_tabs->setTabText(3, QStringLiteral("CDN/资产 (%1)").arg(m_cdnRecords.size()));
-    m_tabs->setTabText(4, QStringLiteral("端口 (%1)").arg(m_ports.size()));
-    m_tabs->setTabText(5, QStringLiteral("Web 指纹 (%1)").arg(m_fingerprints.size()));
-    m_tabs->setTabText(6, QStringLiteral("目录探测 (%1)").arg(m_dirs.size()));
-    m_tabs->setTabText(7, QStringLiteral("URL (%1)").arg(m_urls.size()));
-    m_tabs->setTabText(8, QStringLiteral("接口/暴露面 (%1)").arg(m_endpoints.size()));
+    // 数量为 0 时不显示括注，保持标签栏干净
+    auto title = [](const QString &name, int n) {
+        return n > 0 ? QStringLiteral("%1 (%2)").arg(name).arg(n) : name;
+    };
+    m_tabs->setTabText(0, title(QStringLiteral("优先级总览"), m_summary.size()));
+    m_tabs->setTabText(1, title(QStringLiteral("子域名"), m_subdomains.size()));
+    m_tabs->setTabText(2, title(QStringLiteral("资产信息"),
+                                m_whoisList.size() + m_icpList.size() + m_ipList.size()));
+    m_tabs->setTabText(3, title(QStringLiteral("CDN / 资产"), m_cdnRecords.size()));
+    m_tabs->setTabText(4, title(QStringLiteral("端口"), m_ports.size()));
+    m_tabs->setTabText(5, title(QStringLiteral("Web 指纹"), m_fingerprints.size()));
+    m_tabs->setTabText(6, title(QStringLiteral("目录探测"), m_dirs.size()));
+    m_tabs->setTabText(7, title(QStringLiteral("URL / 线索"), m_urls.size()));
+    m_tabs->setTabText(8, title(QStringLiteral("接口 / 暴露面"), m_endpoints.size()));
 }
 
 void MainWindow::appendLog(const QString &level, const QString &text)
 {
-    QString color = QStringLiteral("#333333");
-    if (level == QLatin1String("ok"))         color = QStringLiteral("#1a7f37");
-    else if (level == QLatin1String("warn"))  color = QStringLiteral("#b26a00");
-    else if (level == QLatin1String("error")) color = QStringLiteral("#c0392b");
-
-    const QString ts = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
-    m_logView->appendHtml(QStringLiteral("<span style=\"color:#999;\">[%1]</span> "
+    const QString color = theme::logColor(level);
+    const QString ts    = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
+    m_logView->appendHtml(QStringLiteral("<span style=\"color:#6b7280;\">[%1]</span> "
                                          "<span style=\"color:%2;\">%3</span>")
                               .arg(ts, color, text.toHtmlEscaped()));
+}
+
+void MainWindow::colorizeSeverity(QTableWidget *table, int column, int fromRow)
+{
+    if (!table || column < 0 || column >= table->columnCount())
+        return;
+    for (int r = qMax(0, fromRow); r < table->rowCount(); ++r)
+    {
+        QTableWidgetItem *item = table->item(r, column);
+        if (!item)
+            continue;
+        const QString text = item->text().trimmed();
+        const QColor  c    = theme::severityColor(text);
+        if (!c.isValid())
+            continue;
+        item->setForeground(c);
+        QFont f = item->font();
+        f.setBold(text == QStringLiteral("高"));
+        item->setFont(f);
+    }
 }
 
 // ---------------- 引擎信号 ----------------
@@ -616,6 +719,8 @@ void MainWindow::onEngineFinished(bool ok, const QString &summary)
     m_stageLabel->setText(summary);
     m_progress->setRange(0, 100);
     m_progress->setValue(ok ? 100 : 0);
+    if (m_elapsed.isValid())
+        m_elapsedLabel->setText(QStringLiteral("耗时：%1").arg(fmtDuration(m_elapsed.elapsed())));
     appendLog(ok ? QStringLiteral("ok") : QStringLiteral("warn"), summary);
     updateTabTitles();
     applyResultFilter();
@@ -754,6 +859,7 @@ void MainWindow::onUrls(const UrlRecordList &items)
 {
     m_urls += items;
     m_urlTable->setUpdatesEnabled(false);
+    const int startRow = m_urlTable->rowCount();
     for (const UrlRecord &u : items)
         addRow(m_urlTable, {u.url,
                             u.strength.isEmpty() ? QStringLiteral("信息") : u.strength,
@@ -761,6 +867,7 @@ void MainWindow::onUrls(const UrlRecordList &items)
                             u.statusCode > 0 ? QString::number(u.statusCode)
                                              : QStringLiteral("-"),
                             u.contentType, fmtSize(u.length), u.source});
+    colorizeSeverity(m_urlTable, 1, startRow);
     m_urlTable->setUpdatesEnabled(true);
     updateTabTitles();
     applyResultFilter();
@@ -786,12 +893,14 @@ void MainWindow::onEndpoints(const ApiEndpointList &items)
 {
     m_endpoints += items;
     m_endpointTable->setUpdatesEnabled(false);
+    const int startRow = m_endpointTable->rowCount();
     for (const ApiEndpoint &e : items)
         addRow(m_endpointTable, {e.url, e.method, e.source,
                                  e.statusCode > 0 ? QString::number(e.statusCode)
                                                   : QStringLiteral("-"),
                                  e.params.isEmpty() ? QStringLiteral("-") : e.params,
                                  e.severity, e.note});
+    colorizeSeverity(m_endpointTable, 5, startRow);
     m_endpointTable->setUpdatesEnabled(true);
     updateTabTitles();
     applyResultFilter();
@@ -801,12 +910,14 @@ void MainWindow::onSummary(const AssetSummaryList &items)
 {
     m_summary += items;
     m_summaryTable->setUpdatesEnabled(false);
+    const int startRow = m_summaryTable->rowCount();
     for (const AssetSummary &s : items)
     {
         const QString host = s.host.isEmpty() ? s.ip : s.host;
         addRow(m_summaryTable, {host, s.category, s.value, s.source, s.severity,
                                 QString::number(s.score), s.evidence});
     }
+    colorizeSeverity(m_summaryTable, 4, startRow);
     m_summaryTable->setUpdatesEnabled(true);
     m_summaryTable->resizeColumnToContents(0);
     updateTabTitles();
@@ -961,9 +1072,9 @@ bool MainWindow::passResultFilter(const QStringList &cells, const QString &sourc
     if (!source.isEmpty() && srcSel != QStringLiteral("全部来源") && source != srcSel)
         return false;
 
-    // 风险等级：非「全部」且提供了风险文本时按完全相等判定
+    // 风险等级：非「全部风险」且提供了风险文本时按完全相等判定
     const QString sevSel = m_severityCombo->currentText();
-    if (!severity.isEmpty() && sevSel != QStringLiteral("全部") && severity != sevSel)
+    if (!severity.isEmpty() && m_severityCombo->currentIndex() > 0 && severity != sevSel)
         return false;
 
     // 最低证据强度：阈值判定（高=3/中=2/低=1/信息=0）。
@@ -1325,28 +1436,46 @@ void MainWindow::onExportJson()
 void MainWindow::onAbout()
 {
     QMessageBox::about(
-        this, QStringLiteral("关于 SRC 信息收集工具"),
+        this, QStringLiteral("关于 SRCRecon"),
         QStringLiteral(
-            "<h3>SRC 信息收集工具 v1.4</h3>"
-            "<p>基于 Qt6 / C++17 的多线程信息收集客户端，包含：</p>"
-            "<ul>"
-            "<li>智能降噪 + 证据强度分级：剔除第三方/占位/静态资源噪声，每条线索标注强度（高/中/低/信息）与置信度，可按「最低证据强度」全局过滤</li>"
-            "<li>子域名枚举：证书透明日志（crt.sh）+ 字典 DNS 爆破，含泛解析检测</li>"
-            "<li>基础资产信息：Whois、ICP 备案、IP 归属地</li>"
-            "<li>CDN / WAF 识别：CNAME 链与响应头签名判定厂商，结合已知网段评估置信度，跳过边缘 IP、探测源站候选并聚合资产</li>"
-            "<li>端口与服务扫描：按 IP 聚合去重，常见端口 / 自定义范围，Banner 指纹识别</li>"
-            "<li>Web 指纹识别：标题、Server、中间件、CMS、框架，附 WAF 标注与版本漏洞线索（仅供参考）</li>"
-            "<li>接口 / 暴露面分析：Swagger / OpenAPI 文档解析、Actuator、.git/.env 等敏感文件与表单参数发现</li>"
-            "<li>目录与敏感路径探测：内置约 360 条字典并发探测，含软 404 / 通配响应内容指纹过滤</li>"
-            "<li>CTF 初步侦查：页面/JS 注释与提示、flag 特征（含 base64 编码）、隐藏字段、响应头，"
-            "定向探测 .git/.svn、源码包、备份文件、.env、hint、WEB-INF 等 CTF 常见敏感路径；"
-            "自动解析 robots.txt / sitemap.xml 追加探测，403/401 标注「存在但受限」，按文件魔数校验防误报</li>"
-            "<li>爬虫与 JS 扫描：广度优先抓取，提取链接 / JS 资产，并从页面与 JS 中提取接口路径、请求参数名、"
-            "硬编码密钥凭据、SourceMap 引用与信息泄露线索（邮箱 / 手机号 / 内网 IP / 子域名）</li>"
-            "<li>优先级总览：融合端口 / 指纹 / 敏感路径 / 接口等发现，按危险级别与评分排序，快速定位重点</li>"
+            "<h3 style=\"margin:0 0 2px 0;\">SRCRecon "
+            "<span style=\"color:#2b6cb0;\">v%1</span></h3>"
+            "<p style=\"color:#5b6b7c;margin:0 0 10px 0;\">"
+            "基于 Qt6 / C++17 的多线程信息收集客户端</p>"
+
+            "<p style=\"margin:0 0 2px 0;\"><b>基础资产</b></p>"
+            "<ul style=\"margin:0 0 8px 18px;\">"
+            "<li>子域名枚举 —— 证书透明日志（crt.sh）+ 字典 DNS 爆破，含泛解析检测</li>"
+            "<li>CDN / WAF 识别 —— CNAME 链与响应头签名判定厂商，评估源站候选并聚合资产</li>"
+            "<li>基础信息 —— Whois、ICP 备案、IP 归属地</li>"
+            "<li>端口与服务 —— 按 IP 聚合去重，常见端口 / 自定义范围，Banner 指纹识别</li>"
             "</ul>"
-            "<p style=\"color:#c0392b;\">仅限用于已获得合法授权的安全测试与 SRC 众测场景，"
-            "请勿对未授权目标使用。</p>"));
+
+            "<p style=\"margin:0 0 2px 0;\"><b>探测与发现</b></p>"
+            "<ul style=\"margin:0 0 8px 18px;\">"
+            "<li>Web 指纹 —— 标题、Server、中间件、CMS、框架、WAF 与版本漏洞线索（仅供参考）</li>"
+            "<li>目录与敏感路径 —— 内置约 360 条字典，含软 404 / 通配响应内容指纹过滤</li>"
+            "<li>接口与暴露面 —— Swagger / OpenAPI 解析、Actuator、.git/.env 等敏感文件与表单参数</li>"
+            "<li>优先级总览 —— 融合端口 / 指纹 / 敏感路径 / 接口等发现，按危险级别与评分排序</li>"
+            "</ul>"
+
+            "<p style=\"margin:0 0 2px 0;\"><b>内容分析</b></p>"
+            "<ul style=\"margin:0 0 8px 18px;\">"
+            "<li>爬虫与 JS 扫描 —— 提取接口路径、请求参数名、硬编码凭据、SourceMap 与信息泄露线索</li>"
+            "<li>CTF 初步侦查 —— flag 特征（含 base64）、注释提示、隐藏字段，78 条敏感路径 + "
+            "robots.txt / sitemap.xml 扩散探测，403/401 标注「存在但受限」</li>"
+            "</ul>"
+
+            "<p style=\"margin:0 0 2px 0;\"><b>信噪控制</b></p>"
+            "<ul style=\"margin:0 0 8px 18px;\">"
+            "<li>智能降噪 —— 剔除第三方统计 / 公共 CDN、占位示例、模板变量与静态资源噪声</li>"
+            "<li>证据强度分级 —— 每条线索标注强度（高 / 中 / 低 / 信息）与置信度（0–100），"
+            "「最低证据强度」作为全局阈值，贯穿收集、展示与导出</li>"
+            "</ul>"
+
+            "<p style=\"color:#c0392b;margin-top:10px;\">仅限用于已获得合法授权的安全测试与 SRC 众测场景，"
+            "请勿对未授权目标使用。</p>")
+            .arg(QApplication::applicationVersion()));
 }
 
 } // namespace src
