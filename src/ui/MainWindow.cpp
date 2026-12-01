@@ -1327,7 +1327,7 @@ void MainWindow::onAbout()
     QMessageBox::about(
         this, QStringLiteral("关于 SRC 信息收集工具"),
         QStringLiteral(
-            "<h3>SRC 信息收集工具 v1.3</h3>"
+            "<h3>SRC 信息收集工具 v1.4</h3>"
             "<p>基于 Qt6 / C++17 的多线程信息收集客户端，包含：</p>"
             "<ul>"
             "<li>智能降噪 + 证据强度分级：剔除第三方/占位/静态资源噪声，每条线索标注强度（高/中/低/信息）与置信度，可按「最低证据强度」全局过滤</li>"
@@ -1338,6 +1338,9 @@ void MainWindow::onAbout()
             "<li>Web 指纹识别：标题、Server、中间件、CMS、框架，附 WAF 标注与版本漏洞线索（仅供参考）</li>"
             "<li>接口 / 暴露面分析：Swagger / OpenAPI 文档解析、Actuator、.git/.env 等敏感文件与表单参数发现</li>"
             "<li>目录与敏感路径探测：内置约 360 条字典并发探测，含软 404 / 通配响应内容指纹过滤</li>"
+            "<li>CTF 初步侦查：页面/JS 注释与提示、flag 特征（含 base64 编码）、隐藏字段、响应头，"
+            "定向探测 .git/.svn、源码包、备份文件、.env、hint、WEB-INF 等 CTF 常见敏感路径；"
+            "自动解析 robots.txt / sitemap.xml 追加探测，403/401 标注「存在但受限」，按文件魔数校验防误报</li>"
             "<li>爬虫与 JS 扫描：广度优先抓取，提取链接 / JS 资产，并从页面与 JS 中提取接口路径、请求参数名、"
             "硬编码密钥凭据、SourceMap 引用与信息泄露线索（邮箱 / 手机号 / 内网 IP / 子域名）</li>"
             "<li>优先级总览：融合端口 / 指纹 / 敏感路径 / 接口等发现，按危险级别与评分排序，快速定位重点</li>"
