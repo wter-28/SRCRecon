@@ -1,13 +1,13 @@
 # 任务日志
 
-- 最后更新：2026-12-01 10:30
-- 下次动作：任务完成；版本已 bump 至 1.4.0 并同步工具箱 D:\MyDesktop\wter's tool\tools\SRCRecon
+- 最后更新：2026-12-01 10:05
+- 下次动作：任务完成；v1.4.0 已推送并同步工具箱（旧版备份在 .backup-20261201-100152）
 
 ## 当前任务
 - 目标：更新 https://github.com/wter-28/SRCRecon（本地 D:\MyDesktop\wter的项目\SRCRecon），修复信息收集误报风险问题，并补齐"收集强度/置信度"相关能力
 - 阶段：已完成（第七轮：CTF 模块深化加强 + v1.4.0 发布）
-- 已完成：第七轮 CtfModule 深化——敏感路径 32→78 条；内容校验覆盖全部类型（.git/index→DIRC、.svn/wc.db→SQLite、zip→PK、tar.gz→gzip 魔数、.env→key=value、sql→INSERT/CREATE、备份源码排除 HTML）；软404 改为长度容差+前缀相似度；命中页面递归分析一层；robots.txt/sitemap.xml 解析追加探测；同域 JS 抓取分析；base64 编码 flag 检测；403/401 标注存在但受限（含全站 403 基线防刷屏）；版本 1.3.0→1.4.0；编译 24/24 通过
-- 未完成：提交推送 GitHub、同步工具箱部署包
+- 已完成：第七轮 CtfModule 深化——敏感路径 32→78 条；内容校验覆盖全部类型（.git/index→DIRC、.svn/wc.db→SQLite、zip→PK、tar.gz→gzip 魔数、.env→key=value、sql→INSERT/CREATE、备份源码排除 HTML）；软404 改为长度容差+前缀相似度；命中页面递归分析一层；robots.txt/sitemap.xml 解析追加探测；同域 JS 抓取分析；base64 编码 flag 检测；403/401 标注存在但受限（含全站 403 基线防刷屏）；版本 1.3.0→1.4.0；编译 24/24 通过；提交 1889666 并推送，远端一致；工具箱与 dist 已同步（新 exe 1897433 字节），生成 SRCRecon-v1.4.0-win64.zip
+- 未完成：暂无
 - 阻塞：暂无
 
 ## 用户强调
@@ -43,3 +43,4 @@
 - 2026-12-01 09:55 用户要求"加入一种可以对网站进行初步侦查（CTF 方面），并加入一个复选框"。新增 CtfModule：注释/JS注释/flag/隐藏字段/响应头/目录列表/标题 + 32 条 CTF 敏感路径并发探测，软 404 与 .git/HEAD、.DS_Store 内容校验防误报，结果进 URL 表 source=CTF-*，按强度分级。UI 加「CTF 初步侦查」复选框（默认关闭）。编译 24/24 通过。
 - 2026-12-01 10:02 提交 ca10f5f（10 文件 +461/-7），推送一次成功，远端 ls-remote 与本地 rev-parse 同为 ca10f5f。未 bump 版本（仍 1.3.0），未同步工具箱——留待用户确认是否发 1.4.0。
 - 2026-12-01 10:25 用户要求"去加强"。第七轮深化 CTF 模块：路径 32→78 条（补 .git/index、.git/logs/HEAD、.svn/wc.db、.hg、WEB-INF/web.xml、tar.gz 源码包、db.sql、.env.bak、.bash_history、Dockerfile/composer.json、upload/tmp/include 等入口）；validateHit 覆盖全部类型（魔数/结构校验），软 404 改长度容差+前缀相似度；命中页面递归分析；robots/sitemap 解析追加探测；同域 JS 抓取分析；base64 flag 检测；403/401 标注存在但受限并对全站 403 站点关闭该判定。版本 1.3.0→1.4.0，关于对话框与 README 同步。英文临时目录编译 24/24 通过。
+- 2026-12-01 10:03 提交 1889666（5 文件 +556/-113）并推送成功，远端与本地一致。工具箱同步：备份旧版到 .backup-20261201-100152，替换 exe(1897433 字节)/README/LICENSE（hash 校验一致），UTF-16 校验确认含 v1.4/CTF-robots/base64/存在但受限等新串；dist 打包源同步并生成 SRCRecon-v1.4.0-win64.zip（22 文件，平铺结构，15 MiB）。
