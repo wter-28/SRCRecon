@@ -61,6 +61,8 @@ set(SRC_RECON_SOURCES
     src/modules/CrawlerModule.cpp
     src/modules/ExposureModule.h
     src/modules/ExposureModule.cpp
+    src/modules/CtfModule.h
+    src/modules/CtfModule.cpp
 
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp

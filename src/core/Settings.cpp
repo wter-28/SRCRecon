@@ -44,6 +44,7 @@ void load(EngineOptions &opt)
     opt.doDir       = s.value(key("module/dir"), opt.doDir).toBool();
     opt.doCrawl     = s.value(key("module/crawl"), opt.doCrawl).toBool();
     opt.doExposure  = s.value(key("module/exposure"), opt.doExposure).toBool();
+    opt.doCtf       = s.value(key("module/ctf"), opt.doCtf).toBool();
     opt.noiseFilter = s.value(key("filter/noise"), opt.noiseFilter).toBool();
     opt.minStrength = s.value(key("filter/min_strength"), opt.minStrength).toInt();
 
@@ -75,6 +76,7 @@ void save(const EngineOptions &opt)
     s.setValue(key("module/dir"), opt.doDir);
     s.setValue(key("module/crawl"), opt.doCrawl);
     s.setValue(key("module/exposure"), opt.doExposure);
+    s.setValue(key("module/ctf"), opt.doCtf);
     s.setValue(key("filter/noise"), opt.noiseFilter);
     s.setValue(key("filter/min_strength"), opt.minStrength);
 

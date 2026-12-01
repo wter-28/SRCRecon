@@ -92,6 +92,7 @@ private:
     QCheckBox *m_cbDir = nullptr;
     QCheckBox *m_cbCrawl = nullptr;
     QCheckBox *m_cbExposure = nullptr;
+    QCheckBox *m_cbCtf = nullptr;
     QSpinBox *m_threadsSpin = nullptr;
     QSpinBox *m_timeoutSpin = nullptr;
     QLineEdit *m_portSpecEdit = nullptr;

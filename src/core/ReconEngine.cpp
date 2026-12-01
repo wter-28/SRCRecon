@@ -10,6 +10,7 @@
 #include "modules/CrawlerModule.h"
 #include "modules/DirScanModule.h"
 #include "modules/ExposureModule.h"
+#include "modules/CtfModule.h"
 #include "modules/PortScanModule.h"
 #include "modules/SubdomainModule.h"
 #include "modules/WebFingerModule.h"
@@ -26,7 +27,8 @@ ReconEngine::ReconEngine(QObject *parent)
               << std::make_shared<WebFingerModule>()
               << std::make_shared<DirScanModule>()
               << std::make_shared<CrawlerModule>()
-              << std::make_shared<ExposureModule>();
+              << std::make_shared<ExposureModule>()
+              << std::make_shared<CtfModule>();
 }
 
 ReconEngine::~ReconEngine()
@@ -105,6 +107,7 @@ bool ReconEngine::isModuleEnabled(const QString &id, const EngineOptions &opt)
     if (id == QLatin1String("dir"))       return opt.doDir;
     if (id == QLatin1String("crawl"))     return opt.doCrawl;
     if (id == QLatin1String("exposure"))  return opt.doExposure;
+    if (id == QLatin1String("ctf"))       return opt.doCtf;
     return false;
 }
 

@@ -25,6 +25,7 @@ struct EngineOptions {
     bool    doDir       = true;
     bool    doCrawl     = true;
     bool    doExposure  = true;   // 接口 / 暴露面分析
+    bool    doCtf       = false;  // CTF 初步侦查（注释/flag/隐藏字段/源码泄露/敏感文件）
     bool    noiseFilter = true;   // 智能降噪过滤：自动剔除无效 / 第三方噪声
     int     minStrength = 0;      // 最低证据强度：0=全部，1=低及以上，2=中及以上，3=仅高
 

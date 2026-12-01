@@ -235,8 +235,12 @@ QWidget *MainWindow::buildSidePanel()
     m_cbDir = new QCheckBox(QStringLiteral("目录 / 敏感路径探测"));
     m_cbCrawl = new QCheckBox(QStringLiteral("爬虫 / JS 扫描（接口・密钥・SourceMap・信息泄露）"));
     m_cbExposure = new QCheckBox(QStringLiteral("接口 / 暴露面分析"));
+    m_cbCtf = new QCheckBox(QStringLiteral("CTF 初步侦查（注释・flag・隐藏字段・源码泄露）"));
+    m_cbCtf->setToolTip(QStringLiteral(
+        "面向 Web CTF：提取页面/JS 注释与提示、flag 特征、隐藏字段、响应头，"
+        "并探测常见敏感文件（.git/HEAD、www.zip、备份文件、hint、.DS_Store 等）"));
     for (QCheckBox *cb : {m_cbSub, m_cbCdn, m_cbAsset, m_cbPort, m_cbFinger, m_cbDir, m_cbCrawl,
-                          m_cbExposure})
+                          m_cbExposure, m_cbCtf})
         mv->addWidget(cb);
     v->addWidget(modBox);
 
@@ -446,6 +450,7 @@ void MainWindow::applyOptions(const EngineOptions &opt)
     m_cbFinger->setChecked(opt.doFinger);
     m_cbDir->setChecked(opt.doDir);
     m_cbCrawl->setChecked(opt.doCrawl);
+    m_cbCtf->setChecked(opt.doCtf);
     m_threadsSpin->setValue(opt.threads);
     m_timeoutSpin->setValue(opt.timeoutMs);
     m_portSpecEdit->setText(opt.portSpec);
@@ -472,6 +477,7 @@ void MainWindow::collectOptions(EngineOptions &opt) const
     opt.doDir = m_cbDir->isChecked();
     opt.doCrawl = m_cbCrawl->isChecked();
     opt.doExposure = m_cbExposure->isChecked();
+    opt.doCtf = m_cbCtf->isChecked();
     opt.threads = m_threadsSpin->value();
     opt.timeoutMs = m_timeoutSpin->value();
     opt.portSpec = m_portSpecEdit->text().trimmed();
