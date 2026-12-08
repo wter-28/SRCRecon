@@ -16,5 +16,9 @@ void save(const EngineOptions &opt);
 QString icpApiUrl();
 void setIcpApiUrl(const QString &url);
 
+/// 界面主题：dark / light（默认 dark）
+QString uiTheme();
+void setUiTheme(const QString &mode);
+
 } // namespace settings
 } // namespace src

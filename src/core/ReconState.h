@@ -244,6 +244,24 @@ public:
         return m_profileUrl;
     }
 
+    // ---------------- 直接产出总览级结论 ----------------
+
+    /// 模块自行判定的高价值结论（如接管风险）。这类发现不属于端口 / 目录 / 接口
+    /// 任何一类结果表，直接以总览条目的形式并入资产排序，避免为单一发现新增选项卡。
+    void addFinding(const AssetSummary &s)
+    {
+        if (s.value.isEmpty())
+            return;
+        QMutexLocker locker(&m_mtx);
+        m_findings << s;
+    }
+
+    AssetSummaryList findings() const
+    {
+        QMutexLocker locker(&m_mtx);
+        return m_findings;
+    }
+
 private:
     mutable QMutex m_mtx;
 
@@ -257,6 +275,7 @@ private:
     QStringList                  m_endpointCandidates;  // 接口候选地址
     SiteCheckList                m_siteChecks;          // 站点画像检测结论
     QString                      m_profileUrl;          // 站点画像入口 URL
+    AssetSummaryList             m_findings;            // 模块直接产出的总览结论
 };
 
 } // namespace src

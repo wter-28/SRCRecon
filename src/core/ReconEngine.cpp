@@ -14,6 +14,7 @@
 #include "modules/PortScanModule.h"
 #include "modules/SiteProfileModule.h"
 #include "modules/SubdomainModule.h"
+#include "modules/TakeoverModule.h"
 #include "modules/WebFingerModule.h"
 
 namespace src {
@@ -24,6 +25,7 @@ ReconEngine::ReconEngine(QObject *parent)
     m_modules << std::make_shared<SiteProfileModule>()
               << std::make_shared<SubdomainModule>()
               << std::make_shared<CdnModule>()
+              << std::make_shared<TakeoverModule>()
               << std::make_shared<AssetInfoModule>()
               << std::make_shared<PortScanModule>()
               << std::make_shared<WebFingerModule>()
@@ -104,6 +106,7 @@ bool ReconEngine::isModuleEnabled(const QString &id, const EngineOptions &opt)
     if (id == QLatin1String("profile"))   return opt.doProfile;
     if (id == QLatin1String("subdomain")) return opt.doSubdomain;
     if (id == QLatin1String("cdn"))       return opt.doCdn;
+    if (id == QLatin1String("takeover"))  return opt.doTakeover;
     if (id == QLatin1String("asset"))     return opt.doAsset;
     if (id == QLatin1String("port"))      return opt.doPort;
     if (id == QLatin1String("finger"))    return opt.doFinger;

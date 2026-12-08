@@ -105,6 +105,66 @@ ApiEndpoint parseForm(const QString &line)
     return ep;
 }
 
+/// 解析 .git/index（DIRC）中的文件清单。
+/// 条目结构固定 62 字节头部 + 路径 + NUL，随后按 8 字节对齐；
+/// 版本 4 使用路径前缀压缩编码，这里直接跳过，避免解析出错数据。
+QStringList parseGitIndex(const QByteArray &data, int limit)
+{
+    QStringList names;
+    if (data.size() < 12 || !data.startsWith("DIRC"))
+        return names;
+
+    auto be32 = [&data](int off) {
+        return (quint32(quint8(data.at(off))) << 24) | (quint32(quint8(data.at(off + 1))) << 16)
+               | (quint32(quint8(data.at(off + 2))) << 8) | quint32(quint8(data.at(off + 3)));
+    };
+    if (be32(4) == 4)
+        return names;
+
+    const int total = data.size();
+    int pos = 12;
+    while (pos + 62 <= total && names.size() < limit)
+    {
+        const int flags = (int(quint8(data.at(pos + 60))) << 8) | int(quint8(data.at(pos + 61)));
+        const int nameLen = flags & 0x0FFF;  // 低 12 位为路径长度
+        const int nameStart = pos + 62;
+
+        int end = -1;
+        if (nameLen > 0 && nameStart + nameLen <= total)
+            end = nameStart + nameLen;
+        else
+            end = data.indexOf('\0', nameStart);
+        if (end <= nameStart)
+            break;
+
+        const QByteArray raw = data.mid(nameStart, end - nameStart);
+        pos = (end + 8) & ~7;  // 跳过 NUL 并对齐到 8 字节边界
+        if (!raw.isEmpty())
+            names << QString::fromUtf8(raw);
+    }
+    return names;
+}
+
+/// 从 .git/config 中提取 remote 的 url（常含内部仓库名 / 组织名）
+QStringList parseGitRemotes(const QString &config)
+{
+    QStringList out;
+    const QStringList lines = config.split(QLatin1Char('\n'));
+    for (const QString &line : lines)
+    {
+        const QString t = line.trimmed();
+        if (!t.startsWith(QStringLiteral("url"), Qt::CaseInsensitive))
+            continue;
+        const int eq = t.indexOf(QLatin1Char('='));
+        if (eq < 0)
+            continue;
+        const QString v = t.mid(eq + 1).trimmed();
+        if (!v.isEmpty() && !out.contains(v))
+            out << v;
+    }
+    return out;
+}
+
 } // namespace
 
 void ExposureModule::run(ModuleContext &ctx)
@@ -373,6 +433,78 @@ void ExposureModule::run(ModuleContext &ctx)
     {
         ctx.warn(QStringLiteral("接口/暴露面分析已被取消"));
         return;
+    }
+
+    // 3) Git 仓库泄露深挖：能读到 .git/HEAD 时继续取 index 与 config，
+    //    把「有个 .git 目录」升级成「源码文件清单 + 远程仓库地址」这种可直接利用的情报
+    for (const QString &base : targets)
+    {
+        if (ctx.isCancelled())
+            break;
+
+        const HttpResponse head = NetUtil::httpRequest(joinUrl(base, QStringLiteral(".git/HEAD")),
+                                                       o.timeoutMs);
+        if (head.statusCode != 200)
+            continue;
+
+        const QString headText = QString::fromUtf8(head.body.left(200)).trimmed();
+        if (!headText.startsWith(QStringLiteral("ref:")) && !headText.contains(QStringLiteral("refs/heads")))
+            continue;  // 返回 200 但内容不是 git 引用，多半是软 404 页面
+
+        ApiEndpoint ep;
+        ep.url        = joinUrl(base, QStringLiteral(".git/HEAD"));
+        ep.method     = QStringLiteral("GET");
+        ep.source     = QStringLiteral("Git泄露");
+        ep.statusCode = 200;
+        ep.severity   = QStringLiteral("高");
+        ep.note       = QStringLiteral("源码仓库泄露（%1）").arg(headText.left(60));
+        push(ep);
+
+        // 索引文件：能解析出仓库里全部被跟踪的文件名
+        const HttpResponse idx = NetUtil::httpRequest(joinUrl(base, QStringLiteral(".git/index")),
+                                                      o.timeoutMs);
+        if (idx.statusCode == 200 && idx.body.startsWith("DIRC"))
+        {
+            const QStringList files = parseGitIndex(idx.body, 50);
+            ApiEndpoint e;
+            e.url        = joinUrl(base, QStringLiteral(".git/index"));
+            e.method     = QStringLiteral("GET");
+            e.source     = QStringLiteral("Git泄露");
+            e.statusCode = 200;
+            e.severity   = QStringLiteral("高");
+            e.params     = files.join(QLatin1Char(','));
+            e.note       = files.isEmpty()
+                               ? QStringLiteral("索引文件可下载（未能解析条目）")
+                               : QStringLiteral("索引可下载，解析出 %1 个源码文件名：%2")
+                                     .arg(files.size())
+                                     .arg(files.mid(0, 8).join(QStringLiteral(", ")));
+            push(e);
+            ctx.warn(QStringLiteral("%1 泄露 .git/index，可还原源码结构").arg(base));
+        }
+
+        // 配置：remote 地址直接指向代码托管平台，常含内部仓库名
+        const HttpResponse cfg = NetUtil::httpRequest(joinUrl(base, QStringLiteral(".git/config")),
+                                                      o.timeoutMs);
+        if (cfg.statusCode == 200)
+        {
+            const QString text = QString::fromUtf8(cfg.body.left(4096));
+            if (text.contains(QStringLiteral("[core]")) || text.contains(QStringLiteral("repositoryformatversion")))
+            {
+                ApiEndpoint e;
+                e.url        = joinUrl(base, QStringLiteral(".git/config"));
+                e.method     = QStringLiteral("GET");
+                e.source     = QStringLiteral("Git泄露");
+                e.statusCode = 200;
+                e.severity   = QStringLiteral("中");
+                const QStringList remotes = parseGitRemotes(text);
+                e.params = remotes.join(QLatin1Char(','));
+                e.note   = remotes.isEmpty()
+                               ? QStringLiteral("仓库配置可读（未见 remote）")
+                               : QStringLiteral("远程仓库地址泄露：%1")
+                                     .arg(remotes.mid(0, 3).join(QStringLiteral(", ")));
+                push(e);
+            }
+        }
     }
 
     std::sort(hits.begin(), hits.end(), [](const ApiEndpoint &a, const ApiEndpoint &b) {

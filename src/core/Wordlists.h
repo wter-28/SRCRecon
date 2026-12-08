@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QStringList>
 #include <QTextStream>
+#include <QUrl>
 #include <QVector>
 
 #include <QStringConverter>
@@ -368,6 +369,61 @@ inline const QStringList &directories()
 }
 
 /// 常见端口列表（用于 common 模式）
+/// 目录命中后的「下一层」浅字典：后台、上传、备份、临时目录经常就藏在已发现的目录里，
+/// 顶层字典覆盖不到，一层递归的收益远大于把顶层字典加倍。
+inline const QStringList &subDirectories()
+{
+    static const QStringList w = {
+        QStringLiteral("admin/"), QStringLiteral("manage/"), QStringLiteral("backup/"),
+        QStringLiteral("bak/"), QStringLiteral("old/"), QStringLiteral("temp/"),
+        QStringLiteral("tmp/"), QStringLiteral("upload/"), QStringLiteral("uploads/"),
+        QStringLiteral("files/"), QStringLiteral("data/"), QStringLiteral("db/"),
+        QStringLiteral("conf/"), QStringLiteral("config/"), QStringLiteral("include/"),
+        QStringLiteral("includes/"), QStringLiteral("install/"), QStringLiteral("test/"),
+        QStringLiteral("dev/"), QStringLiteral("src/"), QStringLiteral("log/"),
+        QStringLiteral("logs/"), QStringLiteral("web.config"), QStringLiteral(".env"),
+        QStringLiteral(".git/config"), QStringLiteral("index.php.bak"),
+        QStringLiteral("download/"), QStringLiteral("private/"),
+    };
+    return w;
+}
+
+/// 已命中源码 / 配置类文件时，推导可能残留的备份副本（编辑器与运维习惯留下的）
+inline QStringList backupVariants(const QString &url)
+{
+    static const QStringList exts = {
+        QStringLiteral(".php"),  QStringLiteral(".asp"),  QStringLiteral(".aspx"),
+        QStringLiteral(".jsp"),  QStringLiteral(".jspx"), QStringLiteral(".do"),
+        QStringLiteral(".action"), QStringLiteral(".js"), QStringLiteral(".json"),
+        QStringLiteral(".xml"),  QStringLiteral(".yml"),  QStringLiteral(".yaml"),
+        QStringLiteral(".ini"),  QStringLiteral(".conf"), QStringLiteral(".config"),
+        QStringLiteral(".sql"),  QStringLiteral(".env"),
+    };
+    static const QStringList suffix = {
+        QStringLiteral(".bak"), QStringLiteral("~"),     QStringLiteral(".old"),
+        QStringLiteral(".swp"), QStringLiteral(".zip"),  QStringLiteral(".save"),
+    };
+
+    const QString path = QUrl(url).path().toLower();
+    if (path.endsWith(QLatin1Char('/')))
+        return QStringList();
+
+    bool matched = false;
+    for (const QString &e : exts) {
+        if (path.endsWith(e)) {
+            matched = true;
+            break;
+        }
+    }
+    if (!matched)
+        return QStringList();
+
+    QStringList out;
+    for (const QString &s : suffix)
+        out << url + s;
+    return out;
+}
+
 inline const QVector<int> &commonPorts()
 {
     static const QVector<int> p = {

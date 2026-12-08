@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
 
+#include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QBrush>
 #include <QCheckBox>
@@ -175,10 +177,10 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("SRCRecon · SRC 信息收集工具 v%1")
                        .arg(QApplication::applicationVersion()));
     resize(1400, 860);
-    setStyleSheet(theme::appStyleSheet());
 
     buildMenu();
     buildUi();
+    applyTheme();  // 样式表 + 调色板 + 等级配色一次性应用，切换主题时复用
 
     connect(m_engine, &ReconEngine::started, this, &MainWindow::onEngineStarted);
     connect(m_engine, &ReconEngine::logMessage, this, &MainWindow::onLog);
@@ -242,6 +244,20 @@ void MainWindow::buildMenu()
     fileMenu->addAction(QStringLiteral("导出为 JSON..."), this, &MainWindow::onExportJson);
     fileMenu->addSeparator();
     fileMenu->addAction(QStringLiteral("退出"), this, &QWidget::close);
+
+    QMenu *viewMenu = menuBar()->addMenu(QStringLiteral("视图(&V)"));
+    auto *themeGroup = new QActionGroup(this);
+    themeGroup->setExclusive(true);
+    m_actDark  = viewMenu->addAction(QStringLiteral("深色主题"));
+    m_actLight = viewMenu->addAction(QStringLiteral("浅色主题"));
+    for (QAction *a : {m_actDark, m_actLight}) {
+        a->setCheckable(true);
+        themeGroup->addAction(a);
+    }
+    m_actDark->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+D")));
+    m_actLight->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")));
+    connect(m_actDark, &QAction::triggered, this, [this]() { onSwitchTheme(true); });
+    connect(m_actLight, &QAction::triggered, this, [this]() { onSwitchTheme(false); });
 
     QMenu *helpMenu = menuBar()->addMenu(QStringLiteral("帮助(&H)"));
     helpMenu->addAction(QStringLiteral("关于"), this, &MainWindow::onAbout);
@@ -333,6 +349,10 @@ QWidget *MainWindow::buildSidePanel()
 
     m_cbSub = new QCheckBox(QStringLiteral("子域名枚举（证书日志 + 字典）"));
     m_cbSub->setToolTip(QStringLiteral("通过 crt.sh 证书透明日志与字典 DNS 爆破发现子域名，含泛解析检测"));
+    m_cbTakeover = new QCheckBox(QStringLiteral("子域名接管检测（CNAME · 云服务）"));
+    m_cbTakeover->setToolTip(QStringLiteral(
+        "把每个子域名的 CNAME 链与 50 余个易接管云服务（GitHub Pages、S3、Azure、Heroku、"
+        "Netlify 等）比对，并抓取页面确认资源是否尚未被认领；命中说明他人可抢注并完全控制该域名"));
     m_cbCdn = new QCheckBox(QStringLiteral("CDN / WAF 识别与资产聚合"));
     m_cbCdn->setToolTip(QStringLiteral("依据 CNAME 链与响应头签名判定厂商，识别源站候选并聚合资产"));
     m_cbAsset = new QCheckBox(QStringLiteral("基础资产信息（Whois · 备案 · IP 归属）"));
@@ -358,7 +378,7 @@ QWidget *MainWindow::buildSidePanel()
     mv->addWidget(m_cbProfile);
 
     addSection(QStringLiteral("基础资产"));
-    for (QCheckBox *cb : {m_cbSub, m_cbCdn, m_cbAsset})
+    for (QCheckBox *cb : {m_cbSub, m_cbTakeover, m_cbCdn, m_cbAsset})
         mv->addWidget(cb);
 
     addSection(QStringLiteral("探测与发现"));
@@ -475,11 +495,8 @@ QWidget *MainWindow::buildSidePanel()
     m_sideScroll->setMinimumWidth(320);
     m_sideScroll->setFrameShape(QFrame::NoFrame);
     m_sideScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // 显式铺底色，避免系统深色主题下露出深色窗口底色
+    // 视口显式铺底色，避免露出系统窗口底色；具体色值随主题在 applyTheme 里刷新
     m_sideScroll->viewport()->setAutoFillBackground(true);
-    QPalette vp = m_sideScroll->viewport()->palette();
-    vp.setColor(QPalette::Window, QColor(QStringLiteral("#f4f6f8")));
-    m_sideScroll->viewport()->setPalette(vp);
     outer->addWidget(m_sideScroll, 1);
 
     // ---- 固定底栏：主操作始终可见，不随滚动区滚走 ----
@@ -519,8 +536,8 @@ QWidget *MainWindow::buildSidePanel()
             w->installEventFilter(this);
     }
 
-    for (QCheckBox *cb : {m_cbProfile, m_cbSub, m_cbCdn, m_cbAsset, m_cbPort, m_cbFinger,
-                          m_cbDir, m_cbCrawl, m_cbExposure, m_cbCtf})
+    for (QCheckBox *cb : {m_cbProfile, m_cbSub, m_cbTakeover, m_cbCdn, m_cbAsset, m_cbPort,
+                          m_cbFinger, m_cbDir, m_cbCrawl, m_cbExposure, m_cbCtf})
         connect(cb, &QCheckBox::toggled, this, &MainWindow::updateModuleCount);
 
     updateModuleCount();
@@ -718,12 +735,14 @@ void MainWindow::applyOptions(const EngineOptions &opt)
     m_targetEdit->setText(opt.rawTarget);
     m_cbProfile->setChecked(opt.doProfile);
     m_cbSub->setChecked(opt.doSubdomain);
+    m_cbTakeover->setChecked(opt.doTakeover);
     m_cbCdn->setChecked(opt.doCdn);
     m_cbAsset->setChecked(opt.doAsset);
     m_cbPort->setChecked(opt.doPort);
     m_cbFinger->setChecked(opt.doFinger);
     m_cbDir->setChecked(opt.doDir);
     m_cbCrawl->setChecked(opt.doCrawl);
+    m_cbExposure->setChecked(opt.doExposure);
     m_cbCtf->setChecked(opt.doCtf);
     m_threadsSpin->setValue(opt.threads);
     m_timeoutSpin->setValue(opt.timeoutMs);
@@ -745,6 +764,7 @@ void MainWindow::collectOptions(EngineOptions &opt) const
     opt.rawTarget = m_targetEdit->text().trimmed();
     opt.doProfile = m_cbProfile->isChecked();
     opt.doSubdomain = m_cbSub->isChecked();
+    opt.doTakeover = m_cbTakeover->isChecked();
     opt.doCdn = m_cbCdn->isChecked();
     opt.doAsset = m_cbAsset->isChecked();
     opt.doPort = m_cbPort->isChecked();
@@ -990,6 +1010,60 @@ void MainWindow::colorizeSeverity(QTableWidget *table, int column, int fromRow)
         f.setBold(text == QStringLiteral("高"));
         item->setFont(f);
     }
+}
+
+// ---------------- 主题 ----------------
+
+void MainWindow::applyTheme()
+{
+    if (m_actDark)
+        m_actDark->setChecked(theme::isDark());
+    if (m_actLight)
+        m_actLight->setChecked(!theme::isDark());
+
+    // 调色板与样式表必须一起设置：只换样式表会让原生对话框（消息框、文件框）
+    // 继续用系统浅色底，出现白底白字
+    qApp->setPalette(theme::palette());
+    qApp->setStyleSheet(theme::appStyleSheet());
+
+    // 侧栏视口是自绘背景，QSS 管不到，需要跟着主题改调色板
+    if (m_sideScroll && m_sideScroll->viewport()) {
+        QPalette vp = m_sideScroll->viewport()->palette();
+        vp.setColor(QPalette::Window,
+                    QColor(theme::isDark() ? QStringLiteral("#0f1419")
+                                           : QStringLiteral("#f4f6f8")));
+        m_sideScroll->viewport()->setPalette(vp);
+    }
+
+    recolorResults();
+    update();
+}
+
+void MainWindow::recolorResults()
+{
+    // 等级色随明暗变化（深色下用更亮的红/橙/蓝），切换后需按新配色重刷前景色
+    colorizeSeverity(m_summaryTable, 4);
+    colorizeSeverity(m_endpointTable, 5);
+    colorizeSeverity(m_profileTable, 4);
+
+    for (int r = 0; r < m_profileTable->rowCount(); ++r) {
+        if (QTableWidgetItem *it = m_profileTable->item(r, 3))
+            it->setForeground(theme::verdictColor(it->text()));
+    }
+
+    // 画像头部把评分色写进了富文本，重建一次即可（结构化数据仍在 m_profile 里）
+    if (!m_profile.checks.isEmpty())
+        onProfile(m_profile);
+}
+
+void MainWindow::onSwitchTheme(bool dark)
+{
+    theme::setMode(dark ? theme::Mode::Dark : theme::Mode::Light);
+    settings::setUiTheme(dark ? QStringLiteral("dark") : QStringLiteral("light"));
+    applyTheme();
+    appendLog(QStringLiteral("info"),
+              QStringLiteral("已切换到%1主题")
+                  .arg(dark ? QStringLiteral("深色") : QStringLiteral("浅色")));
 }
 
 // ---------------- 引擎信号 ----------------
@@ -1251,13 +1325,10 @@ void MainWindow::onProfile(const SiteProfile &profile)
     }
 
     if (m_profileScore) {
-        const QString tone = profile.score >= 90 ? QStringLiteral("#15803d")
-                           : profile.score >= 75 ? QStringLiteral("#1d4ed8")
-                           : profile.score >= 60 ? QStringLiteral("#b45309")
-                                                 : QStringLiteral("#c0392b");
+        const QString tone = theme::scoreText(profile.score);
         m_profileScore->setText(
             QStringLiteral("<span style=\"font-size:15px;color:%1;\">安全配置 %2 / 100 · %3 级</span>"
-                           "<br/><span style=\"color:#5b6b7c;font-weight:400;\">%4"
+                           "<br/><span style=\"color:%9;font-weight:400;\">%4"
                            "（高危 %5 · 中危 %6 · 低危 %7，共 %8 项检测）</span>")
                 .arg(tone)
                 .arg(profile.score)
@@ -1266,7 +1337,8 @@ void MainWindow::onProfile(const SiteProfile &profile)
                 .arg(high)
                 .arg(mid)
                 .arg(low)
-                .arg(profile.checks.size()));
+                .arg(profile.checks.size())
+                .arg(theme::mutedText()));
     }
 
     updateTabTitles();
@@ -1828,13 +1900,19 @@ void MainWindow::onExportJson()
 
 void MainWindow::onAbout()
 {
+    // 颜色交给主题：深色下不能再用 #5b6b7c / #c0392b 这类暗色
+    const QString accent = theme::isDark() ? QStringLiteral("#5aa9ff")
+                                           : QStringLiteral("#2b6cb0");
+    const QString warn   = theme::isDark() ? QStringLiteral("#ff8b6b")
+                                           : QStringLiteral("#c0392b");
+
     QMessageBox::about(
         this, QStringLiteral("关于 SRCRecon"),
         QStringLiteral(
             "<h3 style=\"margin:0 0 2px 0;\">SRCRecon "
-            "<span style=\"color:#2b6cb0;\">v%1</span></h3>"
-            "<p style=\"color:#5b6b7c;margin:0 0 10px 0;\">"
-            "基于 Qt6 / C++17 的多线程信息收集客户端</p>"
+            "<span style=\"color:%2;\">v%1</span></h3>"
+            "<p style=\"color:%3;margin:0 0 10px 0;\">"
+            "基于 Qt6 / C++17 的多线程信息收集客户端 · 深色 / 浅色主题可切换</p>"
 
             "<p style=\"margin:0 0 2px 0;\"><b>站点体检</b></p>"
             "<ul style=\"margin:0 0 8px 18px;\">"
@@ -1847,6 +1925,8 @@ void MainWindow::onAbout()
             "<p style=\"margin:0 0 2px 0;\"><b>基础资产</b></p>"
             "<ul style=\"margin:0 0 8px 18px;\">"
             "<li>子域名枚举 —— 证书透明日志（crt.sh）+ 字典 DNS 爆破，含泛解析检测</li>"
+            "<li>子域名接管检测 —— CNAME 链比对 50 余个易接管云服务（GitHub Pages / S3 / "
+            "Azure / Heroku / Netlify 等）并抓页面确认资源是否未认领，命中即可被抢注控制</li>"
             "<li>CDN / WAF 识别 —— CNAME 链与响应头签名判定厂商，评估源站候选并聚合资产</li>"
             "<li>基础信息 —— Whois、ICP 备案、IP 归属地</li>"
             "<li>端口与服务 —— 按 IP 聚合去重，常见端口 / 自定义范围，Banner 指纹识别</li>"
@@ -1855,9 +1935,11 @@ void MainWindow::onAbout()
             "<p style=\"margin:0 0 2px 0;\"><b>探测与发现</b></p>"
             "<ul style=\"margin:0 0 8px 18px;\">"
             "<li>Web 指纹 —— 标题、Server、中间件、CMS、框架、WAF 与版本漏洞线索（仅供参考）</li>"
-            "<li>目录与敏感路径 —— 内置约 360 条字典，含软 404 / 通配响应内容指纹过滤</li>"
-            "<li>接口与暴露面 —— Swagger / OpenAPI 解析、Actuator、.git/.env 等敏感文件与表单参数</li>"
-            "<li>优先级总览 —— 融合端口 / 指纹 / 敏感路径 / 接口等发现，按危险级别与评分排序</li>"
+            "<li>目录与敏感路径 —— 内置约 360 条字典 + 软 404 指纹过滤；命中后自动二次探测："
+            "源码 / 配置的备份副本（.bak / ~ / .swp / .zip）与已发现目录的下一层</li>"
+            "<li>接口与暴露面 —— Swagger / OpenAPI 解析、Actuator、.env 等敏感文件与表单参数；"
+            "Git 仓库泄露时进一步解析 .git/index 还原源码文件清单、.git/config 提取远程仓库地址</li>"
+            "<li>优先级总览 —— 融合端口 / 指纹 / 敏感路径 / 接口 / 接管风险，按危险级别与评分排序</li>"
             "</ul>"
 
             "<p style=\"margin:0 0 2px 0;\"><b>内容分析</b></p>"
@@ -1874,9 +1956,12 @@ void MainWindow::onAbout()
             "「最低证据强度」作为全局阈值，贯穿收集、展示与导出</li>"
             "</ul>"
 
-            "<p style=\"color:#c0392b;margin-top:10px;\">仅限用于已获得合法授权的安全测试与 SRC 众测场景，"
+            "<p style=\"color:%4;margin-top:10px;\">仅限用于已获得合法授权的安全测试与 SRC 众测场景，"
             "请勿对未授权目标使用。</p>")
-            .arg(QApplication::applicationVersion()));
+            .arg(QApplication::applicationVersion())
+            .arg(accent)
+            .arg(theme::mutedText())
+            .arg(warn));
 }
 
 } // namespace src

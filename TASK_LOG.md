@@ -53,3 +53,11 @@
   4) 修复缺陷：DemoData 用 QString::fromLatin1 解析 UTF-8 中文字面量，导致演示模式目录备注乱码 → 改 fromUtf8（CdnIpRange 同改）。版本 1.4.1 → 1.5.0。
   5) 验证：中文路径下 moc 仍报错，改在 C:/tmp/srcrecon_build 英文目录编译，31 个目标全部通过；用 `--shot / --demoshot` 临时钩子（仅在临时目录副本中，不进仓库）自截图核对：侧栏不再裁切、按钮常驻、标签栏 11 项一屏可见、画像评分与检测项渲染正常、演示数据中文正常。
 - 2026-12-08 10:03 站点画像真机自检（通过临时 CLI 入口直跑模块，入口不进仓库），对 https://example.com 输出 34 项检测：发现并修正 4 处输出缺陷——TLS 套件位数取 encryptionMethod() 得到「AES 位」（改用 usedBits() → 256 位）、响应体积 <1KB 被四舍五入成 0 KB（改按字节显示）、健康证书也挂「临近到期」建议（改为仅 ≤30 天或过期时提示）、Null MX 显示成孤立「0」（改为「未启用邮件」）。提交 aea3597 推送成功；工具箱与 dist 重打包为 SRCRecon-v1.5.0-win64.zip（15.2 MiB，22 文件平铺）。
+
+- 2026-12-08 10:20 用户要求"深色主题 + 加强自己的侦察"。第十轮：
+  1) 深色主题：Theme.h 重写为 Dark/Light 双样式表 + `theme::palette()` 调色板，`severityColor`/`verdictColor`/`scoreText`/`mutedText` 全部按明暗自适应（深色下用 #ff6b6b / #f5a524 / #5aa9ff，避免暗红压在深底上看不清）；新增深色下拉/数字框箭头图标（chevron-*-light.svg）并登记 qrc；菜单「视图 → 深色/浅色主题」（Ctrl+Shift+D/L），选择持久化到 `ui/theme`；`applyTheme()` 同时设样式表与调色板（只换样式表会让 QMessageBox/QFileDialog 白底白字），切换后 `recolorResults()` 按新配色重刷等级列与画像结论色；侧栏滚动视口底色随之刷新。
+  2) 新增子域名接管检测模块：core 侧给 ReconState 加 `addFinding/findings`（模块可直接产出总览级条目），AssetRank 增加「接管风险」类别加权 +20 并并入排序；TakeoverModule 取 CNAME 链（复用 CDN 结果或单独查询）→ 链末端匹配 50 余个易接管厂商 → 抓页面用未认领文案确认，高/中/低三档；无固定文案的厂商仅在页面不可用时报低，正常接入不产生噪声。
+  3) 目录扫描二次探测：通配/软 404 基准改为并发前逐目标预探测（原实现多线程读写同一 QHash 不安全）；命中后推导 `.bak/~/.swp/.zip/.old/.save` 备份副本，并对已命中目录再探一层（Wordlists 新增 `subDirectories()` 28 条 + `backupVariants()`），单次上限 480 个候选，备份副本只认非 HTML 响应。
+  4) 暴露面 Git 深挖：命中 `.git/HEAD` 后解析 `.git/index`（DIRC 格式，8 字节对齐）还原源码文件清单、`.git/config` 提取 remote 地址，分别按高/中危入库。
+  5) 顺带修缺陷：`applyOptions` 漏回填 `m_cbExposure`，导致「接口/暴露面分析」勾选状态与设置不一致（默认开启却显示未勾选）。
+  6) 验证：C:/tmp/srcrecon_build 全量重建通过；用临时钩子（不进仓库）截图核对深色/浅色两套界面、主题切换后等级色刷新；对 www.microsoft.com 验证 CNAME 解析与厂商匹配链路（edgekey.net 正确不命中）；本地起 http.server 造测试站点验证衍生探测——目录递归命中 /admin/tmp/、备份副本命中 phpinfo.php.bak。版本 1.5.0 → 1.6.0。

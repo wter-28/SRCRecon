@@ -112,7 +112,9 @@ int AssetRank::scoreOf(const QString &severity, const QString &category)
         base = 5;
 
     int bonus = 0;
-    if (category == QStringLiteral("CDN源站"))
+    if (category == QStringLiteral("接管风险"))
+        bonus = 20;  // 接管成功等于站点被他人控制，优先级应高于普通高危路径
+    else if (category == QStringLiteral("CDN源站"))
         bonus = 15;
     else if (category == QStringLiteral("接口"))
         bonus = 10;
@@ -285,6 +287,10 @@ AssetSummaryList AssetRank::build(const ReconState &state, const PortResultList 
             push(s);
         }
     }
+
+    // 8) 模块自行判定并直接上报的结论（如子域名接管），按原样并入排序
+    for (const AssetSummary &s : state.findings())
+        push(s);
 
     // 评分降序；评分相同时按级别 / 类别 / 值排序，保证输出稳定
     std::sort(out.begin(), out.end(), [](const AssetSummary &a, const AssetSummary &b) {

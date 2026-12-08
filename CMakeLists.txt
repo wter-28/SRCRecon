@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 
-project(SRCRecon VERSION 1.5.0 LANGUAGES CXX)
+project(SRCRecon VERSION 1.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,6 +69,8 @@ set(SRC_RECON_SOURCES
     src/modules/CtfModule.cpp
     src/modules/SiteProfileModule.h
     src/modules/SiteProfileModule.cpp
+    src/modules/TakeoverModule.h
+    src/modules/TakeoverModule.cpp
 
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp

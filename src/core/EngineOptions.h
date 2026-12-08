@@ -19,6 +19,7 @@ struct EngineOptions {
     // 模块开关
     bool    doProfile   = true;   // 站点画像体检（HTTP/TLS/DNS/安全头/Cookie/CORS）
     bool    doSubdomain = true;
+    bool    doTakeover  = true;   // 子域名接管检测（CNAME → 云服务未认领）
     bool doCdn       = true;   // CDN / WAF 识别与资产聚合
     bool doAsset     = true;
     bool doPort      = true;

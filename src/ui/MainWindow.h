@@ -18,6 +18,7 @@ class QPlainTextEdit;
 class QProgressBar;
 class QScrollArea;
 class QLabel;
+class QAction;
 class QCloseEvent;
 
 namespace src {
@@ -44,6 +45,7 @@ private slots:
     void onExportCsv();
     void onExportJson();
     void onAbout();
+    void onSwitchTheme(bool dark);
 
     void onEngineStarted();
     void onEngineFinished(bool ok, const QString &summary);
@@ -82,6 +84,10 @@ private:
     void appendLog(const QString &level, const QString &text);
     /// 按强度/风险文本给指定列的单元格着色（从 fromRow 起，便于增量调用）
     void colorizeSeverity(QTableWidget *table, int column, int fromRow = 0);
+    /// 重新应用主题：调色板 + 样式表 + 已有着色（等级色随主题明暗变化）
+    void applyTheme();
+    /// 主题切换后按新配色重绘等级列与画像结论列
+    void recolorResults();
 
     // 结果过滤：关键字 / 来源类别 / 风险等级
     void applyResultFilter();
@@ -95,6 +101,7 @@ private:
     QCheckBox *m_demoCheck = nullptr;
     QCheckBox *m_cbProfile = nullptr;
     QCheckBox *m_cbSub = nullptr;
+    QCheckBox *m_cbTakeover = nullptr;
     QCheckBox *m_cbCdn = nullptr;
     QCheckBox *m_cbAsset = nullptr;
     QCheckBox *m_cbPort = nullptr;
@@ -150,6 +157,10 @@ private:
     QLabel *m_filterInfoLabel = nullptr;
 
     ReconEngine *m_engine = nullptr;
+
+    // 视图菜单中的主题项
+    QAction *m_actDark = nullptr;
+    QAction *m_actLight = nullptr;
 
     // 结构化结果数据（同时用于表格展示与导出）
     AssetSummaryList   m_summary;

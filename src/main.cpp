@@ -1,8 +1,10 @@
 #include <QApplication>
 #include <QFont>
 
+#include "core/Settings.h"
 #include "core/Types.h"
 #include "ui/MainWindow.h"
+#include "ui/Theme.h"
 
 // 版本号由 CMakeLists 的 project(VERSION) 注入，避免多处硬编码导致不一致
 #ifndef SRC_RECON_VERSION
@@ -44,6 +46,13 @@ int main(int argc, char *argv[])
     font.setFamily(QStringLiteral("Microsoft YaHei UI"));
     font.setPointSize(10);
     app.setFont(font);
+
+    // 主题在创建窗口前应用：样式表与调色板一起设置，原生对话框才不会白底白字
+    src::theme::setMode(src::settings::uiTheme() == QLatin1String("light")
+                            ? src::theme::Mode::Light
+                            : src::theme::Mode::Dark);
+    app.setPalette(src::theme::palette());
+    app.setStyleSheet(src::theme::appStyleSheet());
 
     src::MainWindow window;
     window.show();

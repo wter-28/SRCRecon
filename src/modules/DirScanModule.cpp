@@ -1,6 +1,7 @@
 #include "modules/DirScanModule.h"
 
 #include <QFutureSynchronizer>
+#include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QRandomGenerator>
@@ -126,24 +127,27 @@ void DirScanModule::run(ModuleContext &ctx)
     QSet<QString> seen;  // 跨目标按 url 去重，避免同一路径在多目标下重复命中
     DirRecordList hits;
 
+    // 通配符 / 软 404 基准：先逐目标探一次随机路径。
+    // 基准表必须在并发开始前建好：QHash 不支持多线程边写边读。
+    QHash<QString, QByteArray> baseFp;
+    for (const QString &base : targets)
+    {
+        const QString rndPath = QStringLiteral("src-recon-%1.html")
+                                    .arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
+        const HttpResponse probe = NetUtil::httpRequest(joinUrl(base, rndPath), o.timeoutMs);
+        if (probe.statusCode == 200)
+        {
+            baseFp.insert(base, contentFingerprint(probe));
+            ctx.warn(QStringLiteral("%1 检测到通配响应，结果可能存在误报").arg(base));
+        }
+    }
+
     const int total = targets.size() * dict.size();
     QFutureSynchronizer<void> sync;
     for (const QString &base : targets)
     {
-        // 通配符检测：随机路径若返回 200，说明站点对任意路径都返回有效页面
-        const QString rndPath = QStringLiteral("src-recon-%1.html")
-                                    .arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
-        bool wildcard = false;
-        QByteArray wildcardFp;  // 随机路径的指纹，用作软 404 / 通配基准
-        {
-            const HttpResponse probe = NetUtil::httpRequest(joinUrl(base, rndPath), o.timeoutMs);
-            if (probe.statusCode == 200)
-            {
-                wildcard = true;
-                wildcardFp = contentFingerprint(probe);
-                ctx.warn(QStringLiteral("%1 检测到通配响应，结果可能存在误报").arg(base));
-            }
-        }
+        const bool wildcard = baseFp.contains(base);
+        const QByteArray wildcardFp = baseFp.value(base);
 
         for (const QString &path : dict)
         {
@@ -191,6 +195,127 @@ void DirScanModule::run(ModuleContext &ctx)
     if (ctx.isCancelled()) {
         ctx.warn(QStringLiteral("目录探测已被取消"));
         return;
+    }
+
+    // ---- 二次探测：由已命中路径推导衍生面 ----
+    // 1) 备份 / 编辑器残留副本：a.php.bak、a.js~、a.php.swp 往往绕过 403 直接给出源码
+    // 2) 目录下一层：命中的目录再探一层，后台 / 上传 / 备份目录常藏在这一层
+    struct Cand
+    {
+        QString url;
+        QString base;
+        QString note;
+        bool    isDir = false;
+    };
+    QVector<Cand> cands;
+    {
+        const QStringList subs = words::subDirectories();
+        int backupHits = 0;
+        int dirHits    = 0;
+        const int kMaxBackup = 40;   // 参与衍生的文件命中数
+        const int kMaxDir    = 12;   // 参与递归的目录命中数
+
+        for (const DirRecord &r : hits)
+        {
+            if (r.statusCode != 200 && r.statusCode != 403)
+                continue;
+
+            const QUrl u(r.url);
+            const QString path = u.path();
+            QString base = u.scheme() + QStringLiteral("://") + u.host();
+            if (u.port() > 0)
+                base += QStringLiteral(":%1").arg(u.port());
+
+            const QString lastSeg = path.section(QLatin1Char('/'), -1);
+            const bool looksDir = path.endsWith(QLatin1Char('/'))
+                                  || (r.statusCode == 200 && !lastSeg.contains(QLatin1Char('.'))
+                                      && r.contentType.contains(QStringLiteral("html")));
+
+            if (looksDir && dirHits < kMaxDir)
+            {
+                ++dirHits;
+                for (const QString &sub : subs)
+                {
+                    Cand c;
+                    c.url   = joinUrl(r.url, sub);
+                    c.base  = base;
+                    c.isDir = true;
+                    c.note  = riskNote(sub, 200);
+                    cands << c;
+                }
+                continue;
+            }
+
+            if (backupHits < kMaxBackup)
+            {
+                const QStringList variants = words::backupVariants(r.url);
+                if (variants.isEmpty())
+                    continue;
+                ++backupHits;
+                for (const QString &v : variants)
+                {
+                    Cand c;
+                    c.url  = v;
+                    c.base = base;
+                    c.note = QStringLiteral("备份/源码副本");
+                    cands << c;
+                }
+            }
+        }
+    }
+
+    // 请求总量兜底：衍生面再诱人也不能让单次扫描无限膨胀
+    constexpr int kMaxDerived = 480;
+    if (cands.size() > kMaxDerived)
+        cands = cands.mid(0, kMaxDerived);
+
+    if (!cands.isEmpty())
+    {
+        ctx.info(QStringLiteral("衍生探测：备份副本 / 目录下一层，共 %1 个候选").arg(cands.size()));
+
+        std::atomic<int> done2{0};
+        const int total2 = cands.size();
+        QFutureSynchronizer<void> sync2;
+        for (const Cand &c : cands)
+        {
+            sync2.addFuture(QtConcurrent::run(ctx.pool, [&, c]() {
+                if (ctx.isCancelled())
+                    return;
+
+                const HttpResponse res = NetUtil::httpRequest(c.url, o.timeoutMs);
+                const int d = ++done2;
+                if (d % 40 == 0 || d == total2)
+                    ctx.progress(d, total2);
+
+                if (res.statusCode <= 0 || res.statusCode == 404 || res.statusCode == 400)
+                    return;
+
+                // 软 404：与目标基准指纹一致的不是真实发现
+                const QByteArray fp = baseFp.value(c.base);
+                if (!fp.isEmpty() && contentFingerprint(res) == fp)
+                    return;
+
+                // 备份副本只认非 HTML 内容：返回首页说明是伪静态兜底，不是文件本体
+                if (!c.isDir && res.statusCode == 200 && res.isHtml()
+                    && res.body.left(256).toLower().contains("<html"))
+                    return;
+
+                DirRecord r;
+                r.url         = c.url;
+                r.statusCode  = res.statusCode;
+                r.length      = res.contentLength();
+                r.contentType = res.contentType().section(QLatin1Char(';'), 0, 0);
+                r.note        = c.isDir ? riskNote(QUrl(c.url).path(), res.statusCode) : c.note;
+                r.severity    = AssetRank::severityOf(r);
+
+                QMutexLocker locker(&mtx);
+                if (!seen.contains(r.url)) {
+                    seen.insert(r.url);
+                    hits.append(r);
+                }
+            }));
+        }
+        sync2.waitForFinished();
     }
 
     std::sort(hits.begin(), hits.end(), [](const DirRecord &a, const DirRecord &b) {

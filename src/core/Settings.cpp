@@ -28,6 +28,18 @@ void setIcpApiUrl(const QString &url)
     s.setValue(key("icp/apiUrl"), url);
 }
 
+QString uiTheme()
+{
+    QSettings s(QString::fromLatin1(kOrg), QString::fromLatin1(kApp));
+    return s.value(key("ui/theme"), QStringLiteral("dark")).toString();
+}
+
+void setUiTheme(const QString &mode)
+{
+    QSettings s(QString::fromLatin1(kOrg), QString::fromLatin1(kApp));
+    s.setValue(key("ui/theme"), mode);
+}
+
 void load(EngineOptions &opt)
 {
     QSettings s(QString::fromLatin1(kOrg), QString::fromLatin1(kApp));
@@ -37,6 +49,7 @@ void load(EngineOptions &opt)
     opt.demo       = s.value(key("engine/demo"), opt.demo).toBool();
 
     opt.doSubdomain = s.value(key("module/subdomain"), opt.doSubdomain).toBool();
+    opt.doTakeover  = s.value(key("module/takeover"), opt.doTakeover).toBool();
     opt.doProfile   = s.value(key("module/profile"), opt.doProfile).toBool();
     opt.doCdn       = s.value(key("module/cdn"), opt.doCdn).toBool();
     opt.doAsset     = s.value(key("module/asset"), opt.doAsset).toBool();
@@ -70,6 +83,7 @@ void save(const EngineOptions &opt)
     s.setValue(key("engine/demo"), opt.demo);
 
     s.setValue(key("module/subdomain"), opt.doSubdomain);
+    s.setValue(key("module/takeover"), opt.doTakeover);
     s.setValue(key("module/profile"), opt.doProfile);
     s.setValue(key("module/cdn"), opt.doCdn);
     s.setValue(key("module/asset"), opt.doAsset);
