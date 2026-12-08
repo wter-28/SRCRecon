@@ -17,6 +17,23 @@ namespace src {
 
 namespace {
 
+/// 结论排序：高危 / 异常项优先，让「哪里有问题」一眼可见，
+/// 而不是按探测顺序把关键项埋在列表中间
+void sortBySeverity(SiteCheckList &checks)
+{
+    auto rankOf = [](const QString &sev) {
+        if (sev == QStringLiteral("高"))   return 4;
+        if (sev == QStringLiteral("中"))   return 3;
+        if (sev == QStringLiteral("低"))   return 2;
+        if (sev == QStringLiteral("信息")) return 1;
+        return 0;
+    };
+    std::stable_sort(checks.begin(), checks.end(),
+                     [&](const SiteCheck &a, const SiteCheck &b) {
+                         return rankOf(a.severity) > rankOf(b.severity);
+                     });
+}
+
 /// 追加一条检测结论
 void add(SiteCheckList &out, const QString &category, const QString &item,
          const QString &value, const QString &verdict, const QString &severity,
@@ -139,6 +156,8 @@ void SiteProfileModule::run(ModuleContext &ctx)
         add(checks, QStringLiteral("DNS"), QStringLiteral("SPF"),
             QStringLiteral("v=spf1 include:_spf.example.com -all"), QStringLiteral("通过"),
             QStringLiteral("信息"));
+
+        sortBySeverity(checks);
 
         SiteProfile p;
         p.url      = QStringLiteral("https://example.com");
@@ -748,19 +767,7 @@ void SiteProfileModule::run(ModuleContext &ctx)
         profile.headline = QStringLiteral("未发现明显配置缺陷，可继续深入目录与接口层面");
     }
 
-    // 结论排序：高危 / 异常项优先，让「哪里有问题」一眼可见，
-    // 而不是按探测顺序把关键项埋在列表中间
-    auto rankOf = [](const QString &sev) {
-        if (sev == QStringLiteral("高"))   return 4;
-        if (sev == QStringLiteral("中"))   return 3;
-        if (sev == QStringLiteral("低"))   return 2;
-        if (sev == QStringLiteral("信息")) return 1;
-        return 0;
-    };
-    std::stable_sort(checks.begin(), checks.end(),
-                     [&](const SiteCheck &a, const SiteCheck &b) {
-                         return rankOf(a.severity) > rankOf(b.severity);
-                     });
+    sortBySeverity(checks);
 
     add(checks, QStringLiteral("综合"), QStringLiteral("安全配置评分"),
         QStringLiteral("%1 / 100（%2）· %3").arg(score).arg(profile.grade, profile.headline),
