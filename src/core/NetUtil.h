@@ -13,6 +13,8 @@ struct HttpResponse {
     int     statusCode = 0;
     QByteArray body;
     QMap<QString, QString> headers;  // 键统一为小写
+    /// 全部 Set-Cookie 行（headers 中的同名键会被后一条覆盖，故单独保留）
+    QStringList setCookies;
     QString errorString;
     QString finalUrl;
     qint64  elapsedMs = 0;

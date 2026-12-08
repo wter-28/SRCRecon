@@ -12,7 +12,7 @@ const char *kIps[] = {"203.0.113.10",  "203.0.113.11", "203.0.113.24",
                       "198.51.100.7",  "198.51.100.33", "192.0.2.18",
                       "192.0.2.66"};
 
-QString pickIp(int i) { return QString::fromLatin1(kIps[i % 7]); }
+QString pickIp(int i) { return QString::fromUtf8(kIps[i % 7]); }
 } // namespace
 
 DomainAssetList subdomains(const QString &domain)
@@ -26,7 +26,7 @@ DomainAssetList subdomains(const QString &domain)
     int i = 0;
     for (const char *p : prefixes) {
         DomainAsset d;
-        d.host = QStringLiteral("%1.%2").arg(QString::fromLatin1(p), domain);
+        d.host = QStringLiteral("%1.%2").arg(QString::fromUtf8(p), domain);
         d.ip = pickIp(i++);
         d.source = (i % 3 == 0) ? QStringLiteral("证书透明日志")
                                 : QStringLiteral("字典爆破");
@@ -103,8 +103,8 @@ PortResultList ports(const QString &host)
         PortResult r;
         r.host = host;
         r.port = p.port;
-        r.service = QString::fromLatin1(p.svc);
-        r.banner = QString::fromLatin1(p.banner);
+        r.service = QString::fromUtf8(p.svc);
+        r.banner = QString::fromUtf8(p.banner);
         out << r;
     }
     return out;
@@ -168,11 +168,11 @@ DirRecordList dirs(const QString &baseUrl)
     DirRecordList out;
     for (const D &d : list) {
         DirRecord r;
-        r.url = baseUrl + QString::fromLatin1(d.path);
+        r.url = baseUrl + QString::fromUtf8(d.path);
         r.statusCode = d.code;
         r.length = d.len;
-        r.contentType = QString::fromLatin1(d.type);
-        r.note = QString::fromLatin1(d.note);
+        r.contentType = QString::fromUtf8(d.type);
+        r.note = QString::fromUtf8(d.note);
         r.severity = AssetRank::severityOf(r);
         out << r;
     }
@@ -198,12 +198,12 @@ UrlRecordList urls(const QString &baseUrl)
     UrlRecordList out;
     for (const U &u : list) {
         UrlRecord r;
-        const QString p = QString::fromLatin1(u.path);
+        const QString p = QString::fromUtf8(u.path);
         r.url = p.startsWith(QStringLiteral("http")) ? p : baseUrl + p;
         r.statusCode = u.code;
-        r.contentType = QString::fromLatin1(u.type);
+        r.contentType = QString::fromUtf8(u.type);
         r.length = u.len;
-        r.source = QString::fromLatin1(u.src);
+        r.source = QString::fromUtf8(u.src);
         out << r;
     }
     return out;

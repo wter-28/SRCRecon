@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 
-project(SRCRecon VERSION 1.4.1 LANGUAGES CXX)
+project(SRCRecon VERSION 1.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,10 @@ set(SRC_RECON_SOURCES
     src/core/ExposureDetect.cpp
     src/core/NoiseFilter.h
     src/core/NoiseFilter.cpp
+    src/core/DnsQuery.h
+    src/core/DnsQuery.cpp
+    src/core/TlsProbe.h
+    src/core/TlsProbe.cpp
     src/core/AssetRank.h
     src/core/AssetRank.cpp
     src/core/ReconEngine.h
@@ -63,10 +67,13 @@ set(SRC_RECON_SOURCES
     src/modules/ExposureModule.cpp
     src/modules/CtfModule.h
     src/modules/CtfModule.cpp
+    src/modules/SiteProfileModule.h
+    src/modules/SiteProfileModule.cpp
 
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/ui/Theme.h
+    src/ui/resources.qrc
 )
 
 # 默认生成无控制台的 GUI 程序；-DSRC_RECON_CONSOLE=ON 可保留控制台便于调试

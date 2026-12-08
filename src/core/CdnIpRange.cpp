@@ -162,7 +162,7 @@ const QVector<Range> &parsedTable()
         out.reserve(count);
         for (int i = 0; i < count; ++i)
         {
-            const QString s = QString::fromLatin1(raw[i].cidr);
+            const QString s = QString::fromUtf8(raw[i].cidr);
             const int slash = s.indexOf(QLatin1Char('/'));
             if (slash <= 0)
                 continue;
@@ -179,7 +179,7 @@ const QVector<Range> &parsedTable()
             Range r;
             r.net    = net;
             r.prefix = prefix;
-            r.vendor = QString::fromLatin1(raw[i].vendor);
+            r.vendor = QString::fromUtf8(raw[i].vendor);
             out << r;
         }
         return out;

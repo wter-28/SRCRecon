@@ -128,7 +128,27 @@ struct AssetSummary {
     QString evidence;  // 依据 / 证据
 };
 
+/// 站点体检 / 画像的单项检测结论
+struct SiteCheck {
+    QString category;   // 类别：连通性 · 传输安全 · 响应头 · Cookie · DNS · 协议行为 · 内容画像 · 邮件安全
+    QString item;       // 检测项，如「Content-Security-Policy」
+    QString value;      // 观测到的值（截断后）
+    QString verdict;    // 结论：通过 / 缺失 / 异常 / 提示 / 信息
+    QString severity;   // 危险级别：高 / 中 / 低 / 信息
+    QString advice;     // 修复建议
+};
+
 using DomainAssetList    = QVector<DomainAsset>;
+using SiteCheckList      = QVector<SiteCheck>;
+
+/// 一次站点画像的汇总结果：评分 + 结论 + 逐项检测
+struct SiteProfile {
+    QString       url;       // 分析入口（最终 URL）
+    int           score = 0; // 安全配置评分 0-100
+    QString       grade;     // 等级 A / B / C / D
+    QString       headline;  // 一句话结论
+    SiteCheckList checks;    // 逐项检测结论
+};
 using PortResultList     = QVector<PortResult>;
 using WebFingerprintList = QVector<WebFingerprint>;
 using DirRecordList      = QVector<DirRecord>;
@@ -168,6 +188,9 @@ Q_DECLARE_METATYPE(src::UrlRecord)
 Q_DECLARE_METATYPE(src::CdnRecord)
 Q_DECLARE_METATYPE(src::ApiEndpoint)
 Q_DECLARE_METATYPE(src::AssetSummary)
+Q_DECLARE_METATYPE(src::SiteCheck)
+Q_DECLARE_METATYPE(src::SiteCheckList)
+Q_DECLARE_METATYPE(src::SiteProfile)
 Q_DECLARE_METATYPE(src::DomainAssetList)
 Q_DECLARE_METATYPE(src::PortResultList)
 Q_DECLARE_METATYPE(src::WebFingerprintList)

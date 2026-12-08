@@ -49,6 +49,7 @@ signals:
     void cdnFound(const src::CdnRecordList &items);
     void endpointsFound(const src::ApiEndpointList &items);
     void summaryFound(const src::AssetSummaryList &items);
+    void profileFound(const src::SiteProfile &profile);
 
     void finished(bool ok, const QString &summary);
 

@@ -222,6 +222,28 @@ public:
         return m_endpointCandidates;
     }
 
+    // ---------------- 站点画像 ----------------
+
+    /// 保存站点画像的逐项检测结果（供汇总阶段挑选高价值结论）
+    void setSiteChecks(const QString &url, const SiteCheckList &checks)
+    {
+        QMutexLocker locker(&m_mtx);
+        m_siteChecks = checks;
+        m_profileUrl = url;
+    }
+
+    SiteCheckList siteChecks() const
+    {
+        QMutexLocker locker(&m_mtx);
+        return m_siteChecks;
+    }
+
+    QString profileUrl() const
+    {
+        QMutexLocker locker(&m_mtx);
+        return m_profileUrl;
+    }
+
 private:
     mutable QMutex m_mtx;
 
@@ -233,6 +255,8 @@ private:
     QVector<CdnRecord>           m_cdn;        // CDN 判定记录
     QMap<QString, QString>       m_origin;     // 源站候选 IP -> 证据
     QStringList                  m_endpointCandidates;  // 接口候选地址
+    SiteCheckList                m_siteChecks;          // 站点画像检测结论
+    QString                      m_profileUrl;          // 站点画像入口 URL
 };
 
 } // namespace src

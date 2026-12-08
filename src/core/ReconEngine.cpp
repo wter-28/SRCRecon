@@ -12,6 +12,7 @@
 #include "modules/ExposureModule.h"
 #include "modules/CtfModule.h"
 #include "modules/PortScanModule.h"
+#include "modules/SiteProfileModule.h"
 #include "modules/SubdomainModule.h"
 #include "modules/WebFingerModule.h"
 
@@ -20,7 +21,8 @@ namespace src {
 ReconEngine::ReconEngine(QObject *parent)
     : QObject(parent), m_pool(std::make_unique<QThreadPool>())
 {
-    m_modules << std::make_shared<SubdomainModule>()
+    m_modules << std::make_shared<SiteProfileModule>()
+              << std::make_shared<SubdomainModule>()
               << std::make_shared<CdnModule>()
               << std::make_shared<AssetInfoModule>()
               << std::make_shared<PortScanModule>()
@@ -99,6 +101,7 @@ bool ReconEngine::normalizeTarget(EngineOptions &opt, QString *error)
 
 bool ReconEngine::isModuleEnabled(const QString &id, const EngineOptions &opt)
 {
+    if (id == QLatin1String("profile"))   return opt.doProfile;
     if (id == QLatin1String("subdomain")) return opt.doSubdomain;
     if (id == QLatin1String("cdn"))       return opt.doCdn;
     if (id == QLatin1String("asset"))     return opt.doAsset;
@@ -194,6 +197,10 @@ void ReconEngine::runPipeline(EngineOptions opt)
     };
     ctx.addSummary = [this](const AssetSummaryList &v) {
         if (!v.isEmpty()) emit summaryFound(v);
+    };
+    ctx.addProfile = [this, &state](const SiteProfile &p) {
+        state.setSiteChecks(p.url, p.checks);
+        emit profileFound(p);
     };
 
     emit logMessage(QStringLiteral("info"),

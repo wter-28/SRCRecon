@@ -35,6 +35,7 @@ struct ModuleContext {
     std::function<void(const CdnRecordList &)>      addCdn;
     std::function<void(const ApiEndpointList &)>    addEndpoints;
     std::function<void(const AssetSummaryList &)>   addSummary;
+    std::function<void(const SiteProfile &)>        addProfile;
 
     bool isCancelled() const { return cancelFlag && cancelFlag->load(); }
 

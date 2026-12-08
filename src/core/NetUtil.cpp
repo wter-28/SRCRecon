@@ -92,8 +92,13 @@ HttpResponse NetUtil::httpRequest(const QString &url, int timeoutMs, const QStri
     res.ok = !timedOut && reply->error() == QNetworkReply::NoError;
 
     const auto pairs = reply->rawHeaderPairs();
-    for (const auto &p : pairs)
-        res.headers.insert(QString::fromUtf8(p.first).toLower(), QString::fromUtf8(p.second));
+    for (const auto &p : pairs) {
+        const QString key = QString::fromUtf8(p.first).toLower();
+        const QString val = QString::fromUtf8(p.second);
+        res.headers.insert(key, val);
+        if (key == QLatin1String("set-cookie") && !res.setCookies.contains(val))
+            res.setCookies << val;
+    }
 
     res.elapsedMs = elapsed.elapsed();
     reply->deleteLater();

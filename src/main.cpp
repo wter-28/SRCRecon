@@ -28,6 +28,9 @@ int main(int argc, char *argv[])
     qRegisterMetaType<src::UrlRecord>("src::UrlRecord");
     qRegisterMetaType<src::CdnRecord>("src::CdnRecord");
     qRegisterMetaType<src::AssetSummary>("src::AssetSummary");
+    qRegisterMetaType<src::SiteCheck>("src::SiteCheck");
+    qRegisterMetaType<src::SiteCheckList>("src::SiteCheckList");
+    qRegisterMetaType<src::SiteProfile>("src::SiteProfile");
     qRegisterMetaType<src::DomainAssetList>("src::DomainAssetList");
     qRegisterMetaType<src::PortResultList>("src::PortResultList");
     qRegisterMetaType<src::WebFingerprintList>("src::WebFingerprintList");

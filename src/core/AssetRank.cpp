@@ -264,6 +264,28 @@ AssetSummaryList AssetRank::build(const ReconState &state, const PortResultList 
         push(s);
     }
 
+    // 7) 站点画像中的配置缺陷（只收高中危，避免总览被信息项淹没）
+    {
+        const QString host = hostOfUrl(state.profileUrl());
+        for (const SiteCheck &c : state.siteChecks())
+        {
+            if (c.severity != QStringLiteral("高") && c.severity != QStringLiteral("中"))
+                continue;
+
+            AssetSummary s;
+            s.host     = host;
+            s.ip       = state.ipOfHost(host);
+            s.category = QStringLiteral("站点体检");
+            s.value    = QStringLiteral("%1：%2").arg(c.item,
+                                                      c.value.isEmpty() ? c.verdict : c.value);
+            s.source   = QStringLiteral("站点画像");
+            s.severity = c.severity;
+            s.score    = scoreOf(s.severity, s.category);
+            s.evidence = joinEvidence({c.category, c.verdict, c.advice});
+            push(s);
+        }
+    }
+
     // 评分降序；评分相同时按级别 / 类别 / 值排序，保证输出稳定
     std::sort(out.begin(), out.end(), [](const AssetSummary &a, const AssetSummary &b) {
         if (a.score != b.score)

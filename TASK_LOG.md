@@ -46,3 +46,9 @@
 - 2026-12-01 10:03 提交 1889666（5 文件 +556/-113）并推送成功，远端与本地一致。工具箱同步：备份旧版到 .backup-20261201-100152，替换 exe(1897433 字节)/README/LICENSE（hash 校验一致），UTF-16 校验确认含 v1.4/CTF-robots/base64/存在但受限等新串；dist 打包源同步并生成 SRCRecon-v1.4.0-win64.zip（22 文件，平铺结构，15 MiB）。
 - 2026-12-01 21:40 用户要求"优化一下 UI 和描述"。第八轮：发现 main.cpp 硬编码 applicationVersion="1.2.0"，与 CMake 1.4.0 不一致（窗口标题显示旧版本），改为 CMake target_compile_definitions 注入 SRC_RECON_VERSION。新增 src/ui/Theme.h：全局 QSS（浅色专业风、GroupBox 圆角、主/次按钮、选项卡下划线、表格表头、深色日志面板）+ severityColor/logColor。UI 改动：模块按三组分类并补全 9 个 tooltip；字典按钮 "..."→"浏览"；筛选栏文案与提示；强度列着色（高红/中橙/低蓝/信息灰，高加粗）；状态栏加目标与耗时；选项卡标题无数据时不显示 (0)。README 重写开头与功能表，新增 CTF 专项说明与界面小节，ui 结构补 Theme.h。
 - 2026-12-01 21:46 提交 84970b1 并推送成功（远端一致）。因修复了版本号显示缺陷，版本 1.4.0→1.4.1 作为发行标识，重新编译（1931349 字节），工具箱同步（备份 .backup-20261201-214533，hash 一致），dist 生成 SRCRecon-v1.4.1-win64.zip（22 文件 / 15 MiB）；UTF-16 校验 exe 含 1.4.1 与新界面文案。
+- 2026-12-08 09:40 用户要求"修复 UI 上的 bug，并加强对所给网站的初步完整分析能力"。第九轮：
+  1) UI 修复（截图复现后逐项处理）：滚动区视口未铺底色导致分组标题落在深色块；主按钮随参数区滚走 → 改固定底栏，开始/停止常驻；复选框无对勾、下拉框无箭头 → 新增 resources.qrc + 自绘 SVG（check / chevron）；数字框滚轮误改 → eventFilter 未聚焦时把滚轮让给滚动区；状态栏文字裁切、过滤栏"显示 x / y 行"溢出 → 缩短文案并留右内边距；侧栏控件按文字算出的最小宽度使面板超出视口、右侧被裁切 → findChildren 统一 setMinimumWidth(1)；空表格加居中空态引导。
+  2) 新增站点画像模块：core/DnsQuery（UDP/TCP DNS：A/AAAA/CNAME/MX/NS/TXT）、core/TlsProbe（握手协议、证书签发者/有效期/域名匹配/链校验/SAN）、modules/SiteProfileModule（连通性与重定向、12 项安全响应头逐项评估、版本泄露头、Cookie 属性审计、CORS、SPF/DMARC、robots/sitemap/security.txt、页面画像），输出 0-100 评分与 A-E 等级，结论按严重度降序并附修复建议；结果汇入总览（来源"站点画像"）。
+  3) 界面：新增「画像」选项卡（评分徽标 + 检测项表），11 个选项卡改短名避免标签栏出现滚动箭头（全称与条数进 tooltip），总览表列宽显式分配修复「发现」被压成省略号，观测值列宽 300 修复响应头/证书链被截断。
+  4) 修复缺陷：DemoData 用 QString::fromLatin1 解析 UTF-8 中文字面量，导致演示模式目录备注乱码 → 改 fromUtf8（CdnIpRange 同改）。版本 1.4.1 → 1.5.0。
+  5) 验证：中文路径下 moc 仍报错，改在 C:/tmp/srcrecon_build 英文目录编译，31 个目标全部通过；用 `--shot / --demoshot` 临时钩子（仅在临时目录副本中，不进仓库）自截图核对：侧栏不再裁切、按钮常驻、标签栏 11 项一屏可见、画像评分与检测项渲染正常、演示数据中文正常。

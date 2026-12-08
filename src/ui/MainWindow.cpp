@@ -6,10 +6,12 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFont>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -21,6 +23,7 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -44,6 +47,47 @@ namespace src {
 namespace {
 
 constexpr int kMaxTableRows = 20000;
+
+/// 选项卡固定顺序：新增选项卡时必须同步这里的枚举
+enum TabIndex {
+    TabSummary = 0,
+    TabProfile,
+    TabSub,
+    TabAsset,
+    TabCdn,
+    TabPort,
+    TabFinger,
+    TabDir,
+    TabUrl,
+    TabEndpoint,
+    TabLog,
+};
+
+/// 结果表在选项卡中的位置与「来源」列索引（-1 表示该表没有来源列）
+struct TabColumn {
+    int source;
+    int severity;
+};
+
+TabColumn columnsOf(int tabIndex)
+{
+    static const TabColumn table[] = {
+        {3, 4},    // TabSummary：来源 / 危险级别
+        {-1, 4},   // TabProfile：结论列着色，风险列固定第 4 列
+        {2, -1},   // TabSub
+        {-1, -1},  // TabAsset
+        {-1, -1},  // TabCdn
+        {-1, -1},  // TabPort
+        {-1, -1},  // TabFinger
+        {-1, -1},  // TabDir
+        {6, -1},   // TabUrl
+        {2, 5},    // TabEndpoint
+    };
+    const int count = int(sizeof(table) / sizeof(table[0]));
+    if (tabIndex < 0 || tabIndex >= count)
+        return TabColumn{-1, -1};
+    return table[tabIndex];
+}
 
 /// 将强度/风险等级文本统一映射为等级：高=3 中=2 低=1 信息/空=0。
 /// 用于「最低证据强度」阈值判定，口径与 jsx::strengthLevel 一致。
@@ -119,10 +163,7 @@ QString fmtDuration(qint64 ms)
 /// 各结果表「来源」列索引（-1 表示该表没有来源列），与选项卡 0..8 顺序一致
 int sourceColumnOf(int tabIndex)
 {
-    static const int cols[9] = {3, 2, -1, -1, -1, -1, -1, 6, 2};
-    if (tabIndex < 0 || tabIndex >= 9)
-        return -1;
-    return cols[tabIndex];
+    return columnsOf(tabIndex).source;
 }
 
 } // namespace
@@ -154,6 +195,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_engine, &ReconEngine::cdnFound, this, &MainWindow::onCdn);
     connect(m_engine, &ReconEngine::endpointsFound, this, &MainWindow::onEndpoints);
     connect(m_engine, &ReconEngine::summaryFound, this, &MainWindow::onSummary);
+    connect(m_engine, &ReconEngine::profileFound, this, &MainWindow::onProfile);
     connect(m_engine, &ReconEngine::finished, this, &MainWindow::onEngineFinished);
 
     connect(m_startBtn, &QPushButton::clicked, this, &MainWindow::onStart);
@@ -218,31 +260,46 @@ void MainWindow::buildUi()
 
     m_stageLabel = new QLabel(QStringLiteral("就绪，等待开始"));
     m_stageLabel->setObjectName(QStringLiteral("statusHint"));
+    m_stageLabel->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
 
     m_targetLabel = new QLabel(QStringLiteral("目标：—"));
     m_targetLabel->setObjectName(QStringLiteral("statusHint"));
-    m_targetLabel->setMaximumWidth(300);
+    m_targetLabel->setMaximumWidth(320);
+    m_targetLabel->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
 
     m_elapsedLabel = new QLabel(QStringLiteral("耗时：—"));
     m_elapsedLabel->setObjectName(QStringLiteral("statusHint"));
+    m_elapsedLabel->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
 
     m_progress = new QProgressBar;
-    m_progress->setFixedWidth(220);
+    m_progress->setFixedWidth(200);
+    m_progress->setFixedHeight(16);
     m_progress->setRange(0, 100);
     m_progress->setValue(0);
     m_progress->setTextVisible(true);
 
+    // 状态栏高度固定：否则在 150% 缩放下文字会被窗口边缘裁掉
+    statusBar()->setSizeGripEnabled(false);
+    statusBar()->setFixedHeight(30);
     statusBar()->addWidget(m_stageLabel, 1);
     statusBar()->addPermanentWidget(m_targetLabel);
+    statusBar()->addPermanentWidget(new QLabel(QStringLiteral("  ")));
     statusBar()->addPermanentWidget(m_elapsedLabel);
+    statusBar()->addPermanentWidget(new QLabel(QStringLiteral("  ")));
     statusBar()->addPermanentWidget(m_progress);
 }
 
 QWidget *MainWindow::buildSidePanel()
 {
+    auto *container = new QWidget;
+    auto *outer = new QVBoxLayout(container);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
     auto *panel = new QWidget;
+    panel->setObjectName(QStringLiteral("sidePanel"));
     auto *v = new QVBoxLayout(panel);
-    v->setContentsMargins(10, 10, 10, 10);
+    v->setContentsMargins(12, 10, 12, 12);
     v->setSpacing(10);
 
     // ---- 目标 ----
@@ -250,9 +307,10 @@ QWidget *MainWindow::buildSidePanel()
     auto *tv = new QVBoxLayout(targetBox);
     m_targetEdit = new QLineEdit;
     m_targetEdit->setPlaceholderText(QStringLiteral("example.com / 1.2.3.4 / https://x.com:8443"));
+    m_targetEdit->setClearButtonEnabled(true);
     tv->addWidget(m_targetEdit);
-    auto *tip = new QLabel(QStringLiteral("支持域名、IP 或完整 URL"));
-    tip->setStyleSheet(QStringLiteral("color:#888;font-size:11px;"));
+    auto *tip = new QLabel(QStringLiteral("支持域名、IP 或完整 URL，回车即开始"));
+    tip->setObjectName(QStringLiteral("hintLabel"));
     tv->addWidget(tip);
     v->addWidget(targetBox);
 
@@ -266,6 +324,12 @@ QWidget *MainWindow::buildSidePanel()
         lbl->setObjectName(QStringLiteral("sectionTitle"));
         mv->addWidget(lbl);
     };
+
+    m_cbProfile = new QCheckBox(QStringLiteral("站点画像体检（HTTP · TLS · DNS · 安全头）"));
+    m_cbProfile->setToolTip(QStringLiteral(
+        "拿到目标后先做整体检查：连通性与重定向、TLS 与证书、安全响应头逐项评估、"
+        "Cookie 属性、DNS 记录（含 SPF/DMARC/泛解析）、OPTIONS/CORS、robots 与页面画像，"
+        "并给出 0-100 安全配置评分"));
 
     m_cbSub = new QCheckBox(QStringLiteral("子域名枚举（证书日志 + 字典）"));
     m_cbSub->setToolTip(QStringLiteral("通过 crt.sh 证书透明日志与字典 DNS 爆破发现子域名，含泛解析检测"));
@@ -290,6 +354,9 @@ QWidget *MainWindow::buildSidePanel()
         "面向 Web CTF：提取页面/JS 注释与提示、flag 特征（含 base64）、隐藏字段、响应头，"
         "探测 78 条 CTF 常见敏感路径，并解析 robots.txt / sitemap.xml 追加探测"));
 
+    addSection(QStringLiteral("站点体检"));
+    mv->addWidget(m_cbProfile);
+
     addSection(QStringLiteral("基础资产"));
     for (QCheckBox *cb : {m_cbSub, m_cbCdn, m_cbAsset})
         mv->addWidget(cb);
@@ -308,9 +375,12 @@ QWidget *MainWindow::buildSidePanel()
     auto *paramBox = new QGroupBox(QStringLiteral("参数配置"));
     auto *form = new QFormLayout(paramBox);
     form->setLabelAlignment(Qt::AlignRight);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setHorizontalSpacing(10);
+    form->setVerticalSpacing(8);
 
     m_threadsSpin = new QSpinBox;
-    m_threadsSpin->setRange(1, 512);
+    m_threadsSpin->setRange(1, 256);
     form->addRow(QStringLiteral("并发线程"), m_threadsSpin);
 
     m_timeoutSpin = new QSpinBox;
@@ -350,7 +420,7 @@ QWidget *MainWindow::buildSidePanel()
     connect(dirBtn, &QPushButton::clicked, this, &MainWindow::onBrowseDirDict);
 
     m_crawlPagesSpin = new QSpinBox;
-    m_crawlPagesSpin->setRange(1, 5000);
+    m_crawlPagesSpin->setRange(1, 2000);
     form->addRow(QStringLiteral("爬虫页数上限"), m_crawlPagesSpin);
 
     m_crawlDepthSpin = new QSpinBox;
@@ -361,7 +431,7 @@ QWidget *MainWindow::buildSidePanel()
     m_crawlExternalCheck->setToolTip(QStringLiteral("默认只抓取同域链接，开启后会跟随其他域名的链接（范围会明显扩大）"));
     form->addRow(QString(), m_crawlExternalCheck);
 
-    m_noiseCheck = new QCheckBox(QStringLiteral("智能降噪（剔除第三方 · 占位 · 静态资源）"));
+    m_noiseCheck = new QCheckBox(QStringLiteral("智能降噪（第三方 · 占位值）"));
     m_noiseCheck->setToolTip(QStringLiteral(
         "自动剔除第三方统计/CDN 公共域名、占位示例值（如 your_api_key、${TOKEN}）、"
         "静态资源与无意义重复值，减少无价值结果"));
@@ -386,24 +456,98 @@ QWidget *MainWindow::buildSidePanel()
     m_demoCheck->setToolTip(QStringLiteral("勾选后完全不联网，使用内置数据演示各模块效果，适合首次体验"));
     v->addWidget(m_demoCheck);
 
+    v->addStretch();
+
+    // 侧栏在窄窗口下必须能压缩：复选框 / 输入框按文字计算出的最小宽度会让
+    // 面板整体超出滚动区视口，导致右侧被裁切（边框、按钮、输入框右半边丢失）。
+    // 显式给出 1px 最小宽度即可覆盖 QLayout 对 minimumSizeHint 的取大逻辑。
+    for (QWidget *w : panel->findChildren<QWidget *>()) {
+        if (qobject_cast<QCheckBox *>(w) || qobject_cast<QLineEdit *>(w)
+            || qobject_cast<QComboBox *>(w) || qobject_cast<QSpinBox *>(w)
+            || qobject_cast<QGroupBox *>(w))
+            w->setMinimumWidth(1);
+    }
+
+    // ---- 滚动区（参数较多，滚动查看） ----
+    m_sideScroll = new QScrollArea;
+    m_sideScroll->setWidgetResizable(true);
+    m_sideScroll->setWidget(panel);
+    m_sideScroll->setMinimumWidth(320);
+    m_sideScroll->setFrameShape(QFrame::NoFrame);
+    m_sideScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // 显式铺底色，避免系统深色主题下露出深色窗口底色
+    m_sideScroll->viewport()->setAutoFillBackground(true);
+    QPalette vp = m_sideScroll->viewport()->palette();
+    vp.setColor(QPalette::Window, QColor(QStringLiteral("#f4f6f8")));
+    m_sideScroll->viewport()->setPalette(vp);
+    outer->addWidget(m_sideScroll, 1);
+
+    // ---- 固定底栏：主操作始终可见，不随滚动区滚走 ----
+    auto *footer = new QWidget;
+    footer->setObjectName(QStringLiteral("footerBar"));
+    auto *fl = new QVBoxLayout(footer);
+    fl->setContentsMargins(12, 8, 12, 10);
+    fl->setSpacing(6);
+
+    m_moduleCountLabel = new QLabel;
+    m_moduleCountLabel->setObjectName(QStringLiteral("footerHint"));
+    fl->addWidget(m_moduleCountLabel);
+
     auto *btnRow = new QHBoxLayout;
     btnRow->setSpacing(8);
     m_startBtn = new QPushButton(QStringLiteral("开始收集"));
     m_startBtn->setObjectName(QStringLiteral("primaryBtn"));
     m_startBtn->setMinimumHeight(36);
+    m_startBtn->setCursor(Qt::PointingHandCursor);
     m_stopBtn = new QPushButton(QStringLiteral("停止"));
     m_stopBtn->setObjectName(QStringLiteral("dangerBtn"));
     m_stopBtn->setMinimumHeight(36);
+    m_stopBtn->setCursor(Qt::PointingHandCursor);
     btnRow->addWidget(m_startBtn, 2);
     btnRow->addWidget(m_stopBtn, 1);
-    v->addLayout(btnRow);
-    v->addStretch();
+    fl->addLayout(btnRow);
 
-    auto *scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setWidget(panel);
-    scroll->setMinimumWidth(340);
-    return scroll;
+    outer->addWidget(footer);
+
+    // 滚轮误触保护：未获得焦点的数字框 / 下拉框不响应滚轮，改为滚动侧栏
+    for (QWidget *w : panel->findChildren<QWidget *>()) {
+        if (qobject_cast<QSpinBox *>(w) || qobject_cast<QComboBox *>(w))
+            w->installEventFilter(this);
+    }
+    for (QWidget *w : footer->findChildren<QWidget *>()) {
+        if (qobject_cast<QSpinBox *>(w) || qobject_cast<QComboBox *>(w))
+            w->installEventFilter(this);
+    }
+
+    for (QCheckBox *cb : {m_cbProfile, m_cbSub, m_cbCdn, m_cbAsset, m_cbPort, m_cbFinger,
+                          m_cbDir, m_cbCrawl, m_cbExposure, m_cbCtf})
+        connect(cb, &QCheckBox::toggled, this, &MainWindow::updateModuleCount);
+
+    updateModuleCount();
+    return container;
+}
+
+bool MainWindow::eventFilter(QObject *obj, QEvent *event)
+{
+    // 空态提示跟随表格视口尺寸变化
+    if (m_emptyHint && event->type() == QEvent::Resize && obj == m_emptyHint->parentWidget()) {
+        if (auto *vp = qobject_cast<QWidget *>(obj))
+            m_emptyHint->setGeometry(vp->rect());
+    }
+
+    // 侧栏滚轮：未聚焦的输入控件把滚轮事件让给滚动区
+    if (event->type() == QEvent::Wheel) {
+        auto *w = qobject_cast<QWidget *>(obj);
+        if (w && !w->hasFocus() && w->isEnabled()) {
+            if (m_sideScroll && m_sideScroll->viewport()
+                && m_sideScroll->isAncestorOf(w)) {
+                QCoreApplication::sendEvent(m_sideScroll->viewport(), event);
+                return true;
+            }
+        }
+    }
+
+    return QMainWindow::eventFilter(obj, event);
 }
 
 QWidget *MainWindow::buildResultTabs()
@@ -419,12 +563,15 @@ QWidget *MainWindow::buildResultTabs()
     m_filterEdit = new QLineEdit;
     m_filterEdit->setPlaceholderText(QStringLiteral("关键字过滤：URL / 主机 / 备注 / Banner"));
     m_filterEdit->setClearButtonEnabled(true);
+    m_filterEdit->setMinimumWidth(180);
+    m_filterEdit->setFixedHeight(30);
     m_filterEdit->setToolTip(QStringLiteral("对当前选项卡内所有列做包含匹配，仅影响展示与导出"));
-    filterRow->addWidget(m_filterEdit, 2);
+    filterRow->addWidget(m_filterEdit, 1);
 
     m_sourceCombo = new QComboBox;
     m_sourceCombo->addItem(QStringLiteral("全部来源"));
-    m_sourceCombo->setMinimumWidth(130);
+    m_sourceCombo->setFixedWidth(150);
+    m_sourceCombo->setFixedHeight(30);
     m_sourceCombo->setToolTip(QStringLiteral("按来源筛选，例如爬虫页面 / JS接口 / 敏感信息 / CTF-flag"));
     filterRow->addWidget(m_sourceCombo);
 
@@ -434,26 +581,43 @@ QWidget *MainWindow::buildResultTabs()
     m_severityCombo->addItem(QStringLiteral("中"));
     m_severityCombo->addItem(QStringLiteral("低"));
     m_severityCombo->addItem(QStringLiteral("信息"));
-    m_severityCombo->setMinimumWidth(100);
+    m_severityCombo->setFixedWidth(110);
+    m_severityCombo->setFixedHeight(30);
     m_severityCombo->setToolTip(QStringLiteral("按风险 / 证据强度等级精确筛选"));
     filterRow->addWidget(m_severityCombo);
 
     m_filterResetBtn = new QPushButton(QStringLiteral("重置筛选"));
+    m_filterResetBtn->setObjectName(QStringLiteral("ghostBtn"));
+    m_filterResetBtn->setFixedSize(88, 30);
     m_filterResetBtn->setToolTip(QStringLiteral("清空关键字、来源与风险条件"));
     filterRow->addWidget(m_filterResetBtn);
 
-    m_filterInfoLabel = new QLabel(QStringLiteral("显示 0 / 0 行"));
+    m_filterInfoLabel = new QLabel(QStringLiteral("0 / 0 行"));
     m_filterInfoLabel->setObjectName(QStringLiteral("hintLabel"));
+    m_filterInfoLabel->setFixedWidth(84);
+    m_filterInfoLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_filterInfoLabel->setContentsMargins(0, 0, 6, 0);
+    m_filterInfoLabel->setToolTip(QStringLiteral("当前选项卡可见行数 / 总行数"));
+    // 信息标签固定宽度并置于行尾：避免宽度不足时被裁切
     filterRow->addWidget(m_filterInfoLabel);
-    filterRow->addStretch();
     v->addLayout(filterRow);
 
     m_tabs = new QTabWidget(container);
+
+    // 空数据引导：贴在当前表格的空白区域上
+    m_emptyHint = new QLabel(m_tabs);
+    m_emptyHint->setObjectName(QStringLiteral("emptyHint"));
+    m_emptyHint->setAlignment(Qt::AlignCenter);
+    m_emptyHint->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_emptyHint->hide();
 
     m_summaryTable = makeTable(this, {QStringLiteral("主机/IP"), QStringLiteral("类别"),
                                       QStringLiteral("发现"), QStringLiteral("来源"),
                                       QStringLiteral("危险级别"), QStringLiteral("评分"),
                                       QStringLiteral("依据")});
+    m_profileTable = makeTable(this, {QStringLiteral("类别"), QStringLiteral("检测项"),
+                                      QStringLiteral("观测值"), QStringLiteral("结论"),
+                                      QStringLiteral("危险级别"), QStringLiteral("建议")});
     m_subTable    = makeTable(this, {QStringLiteral("主机"), QStringLiteral("IP"), QStringLiteral("来源")});
     m_assetTable  = makeTable(this, {QStringLiteral("类别"), QStringLiteral("项目"), QStringLiteral("值")});
     m_cdnTable    = makeTable(this, {QStringLiteral("主机"), QStringLiteral("IP"),
@@ -478,22 +642,52 @@ QWidget *MainWindow::buildResultTabs()
                                        QStringLiteral("参数"), QStringLiteral("风险"),
                                        QStringLiteral("备注")});
 
+    // 总览列宽：类别 / 发现 / 来源是横向信息主体，末列「依据」自适应拉伸，
+    // 否则默认均分会把「发现」压成省略号，失去可用性
+    m_summaryTable->setColumnWidth(0, 130);
+    m_summaryTable->setColumnWidth(1, 96);
+    m_summaryTable->setColumnWidth(2, 260);
+    m_summaryTable->setColumnWidth(3, 104);
+    m_summaryTable->setColumnWidth(4, 84);
+    m_summaryTable->setColumnWidth(5, 56);
+
     m_logView = new QPlainTextEdit(this);
     m_logView->setObjectName(QStringLiteral("logView"));
     m_logView->setReadOnly(true);
     m_logView->setMaximumBlockCount(5000);
 
-    // 「优先级总览」置于首个选项卡，便于第一时间查看高价值目标
-    m_tabs->addTab(m_summaryTable, QStringLiteral("优先级总览"));
+    // ---- 站点画像页：评分条 + 逐项检测表 ----
+    m_profileTab = new QWidget(container);
+    auto *pv = new QVBoxLayout(m_profileTab);
+    pv->setContentsMargins(0, 0, 0, 0);
+    pv->setSpacing(0);
+
+    auto *profileHead = new QWidget;
+    auto *ph = new QHBoxLayout(profileHead);
+    ph->setContentsMargins(12, 10, 12, 10);
+    ph->setSpacing(10);
+    m_profileScore = new QLabel(QStringLiteral("尚未执行 —— 勾选「站点画像体检」后开始收集"));
+    m_profileScore->setObjectName(QStringLiteral("scoreBadge"));
+    m_profileScore->setWordWrap(true);
+    ph->addWidget(m_profileScore, 1);
+    auto *legend = new QLabel(QStringLiteral("扣分规则：高危 -12 · 中危 -6 · 低危 -2"));
+    legend->setObjectName(QStringLiteral("hintLabel"));
+    ph->addWidget(legend, 0, Qt::AlignRight);
+    pv->addWidget(profileHead);
+    pv->addWidget(m_profileTable, 1);
+
+    // 「总览」置于首个选项卡，便于第一时间查看高价值目标
+    m_tabs->addTab(m_summaryTable, QStringLiteral("总览"));
+    m_tabs->addTab(m_profileTab, QStringLiteral("画像"));
     m_tabs->addTab(m_subTable, QStringLiteral("子域名"));
-    m_tabs->addTab(m_assetTable, QStringLiteral("资产信息"));
-    m_tabs->addTab(m_cdnTable, QStringLiteral("CDN / 资产"));
+    m_tabs->addTab(m_assetTable, QStringLiteral("资产"));
+    m_tabs->addTab(m_cdnTable, QStringLiteral("CDN"));
     m_tabs->addTab(m_portTable, QStringLiteral("端口"));
-    m_tabs->addTab(m_fingerTable, QStringLiteral("Web 指纹"));
-    m_tabs->addTab(m_dirTable, QStringLiteral("目录探测"));
-    m_tabs->addTab(m_urlTable, QStringLiteral("URL / 线索"));
-    m_tabs->addTab(m_endpointTable, QStringLiteral("接口 / 暴露面"));
-    m_tabs->addTab(m_logView, QStringLiteral("运行日志"));
+    m_tabs->addTab(m_fingerTable, QStringLiteral("指纹"));
+    m_tabs->addTab(m_dirTable, QStringLiteral("目录"));
+    m_tabs->addTab(m_urlTable, QStringLiteral("线索"));
+    m_tabs->addTab(m_endpointTable, QStringLiteral("暴露面"));
+    m_tabs->addTab(m_logView, QStringLiteral("日志"));
     v->addWidget(m_tabs);
 
     // ---- 过滤栏交互 ----
@@ -514,6 +708,7 @@ QWidget *MainWindow::buildResultTabs()
     connect(m_tabs, &QTabWidget::currentChanged, this, [this]() {
         refreshSourceOptions();
         applyResultFilter();
+        updateEmptyHint();
     });
     return container;
 }
@@ -521,6 +716,7 @@ QWidget *MainWindow::buildResultTabs()
 void MainWindow::applyOptions(const EngineOptions &opt)
 {
     m_targetEdit->setText(opt.rawTarget);
+    m_cbProfile->setChecked(opt.doProfile);
     m_cbSub->setChecked(opt.doSubdomain);
     m_cbCdn->setChecked(opt.doCdn);
     m_cbAsset->setChecked(opt.doAsset);
@@ -547,6 +743,7 @@ void MainWindow::applyOptions(const EngineOptions &opt)
 void MainWindow::collectOptions(EngineOptions &opt) const
 {
     opt.rawTarget = m_targetEdit->text().trimmed();
+    opt.doProfile = m_cbProfile->isChecked();
     opt.doSubdomain = m_cbSub->isChecked();
     opt.doCdn = m_cbCdn->isChecked();
     opt.doAsset = m_cbAsset->isChecked();
@@ -597,7 +794,7 @@ void MainWindow::onStart()
     m_targetLabel->setText(QStringLiteral("目标：%1").arg(opt.host));
     m_elapsed.start();
     m_elapsedLabel->setText(QStringLiteral("耗时：进行中"));
-    m_tabs->setCurrentIndex(9);  // 切到「运行日志」查看实时进度
+    m_tabs->setCurrentIndex(TabLog);  // 切到「运行日志」查看实时进度
     appendLog(QStringLiteral("info"), QStringLiteral("任务启动：%1").arg(opt.rawTarget));
     m_engine->start(opt);
 }
@@ -635,6 +832,7 @@ void MainWindow::setBusy(bool busy)
 void MainWindow::clearResults()
 {
     m_summary.clear();
+    m_profile = SiteProfile();
     m_subdomains.clear();
     m_ports.clear();
     m_fingerprints.clear();
@@ -646,9 +844,12 @@ void MainWindow::clearResults()
     m_cdnRecords.clear();
     m_endpoints.clear();
 
-    for (QTableWidget *t : {m_summaryTable, m_subTable, m_assetTable, m_cdnTable, m_portTable,
-                            m_fingerTable, m_dirTable, m_urlTable, m_endpointTable})
+    for (QTableWidget *t : {m_summaryTable, m_profileTable, m_subTable, m_assetTable, m_cdnTable,
+                            m_portTable, m_fingerTable, m_dirTable, m_urlTable, m_endpointTable})
         t->setRowCount(0);
+
+    if (m_profileScore)
+        m_profileScore->setText(QStringLiteral("尚未执行 —— 勾选「站点画像体检」后开始收集"));
 
     m_logView->clear();
     m_progress->setValue(0);
@@ -656,24 +857,110 @@ void MainWindow::clearResults()
         m_elapsedLabel->setText(QStringLiteral("耗时：—"));
     updateTabTitles();
     applyResultFilter();
+    updateEmptyHint();
 }
 
 void MainWindow::updateTabTitles()
 {
-    // 数量为 0 时不显示括注，保持标签栏干净
-    auto title = [](const QString &name, int n) {
-        return n > 0 ? QStringLiteral("%1 (%2)").arg(name).arg(n) : name;
+    // 11 个选项卡在 1360 宽的窗口里放不下「名称 (数量)」，标签栏会退化成滚动箭头。
+    // 标签保持短名保证一屏看全，数量写进 tooltip，并配合「x / y 行」提示查看。
+    auto set = [this](int idx, const QString &name, const QString &tip, int n) {
+        m_tabs->setTabText(idx, name);
+        m_tabs->setTabToolTip(
+            idx, n > 0 ? QStringLiteral("%1 · %2 条").arg(tip).arg(n) : tip);
     };
-    m_tabs->setTabText(0, title(QStringLiteral("优先级总览"), m_summary.size()));
-    m_tabs->setTabText(1, title(QStringLiteral("子域名"), m_subdomains.size()));
-    m_tabs->setTabText(2, title(QStringLiteral("资产信息"),
-                                m_whoisList.size() + m_icpList.size() + m_ipList.size()));
-    m_tabs->setTabText(3, title(QStringLiteral("CDN / 资产"), m_cdnRecords.size()));
-    m_tabs->setTabText(4, title(QStringLiteral("端口"), m_ports.size()));
-    m_tabs->setTabText(5, title(QStringLiteral("Web 指纹"), m_fingerprints.size()));
-    m_tabs->setTabText(6, title(QStringLiteral("目录探测"), m_dirs.size()));
-    m_tabs->setTabText(7, title(QStringLiteral("URL / 线索"), m_urls.size()));
-    m_tabs->setTabText(8, title(QStringLiteral("接口 / 暴露面"), m_endpoints.size()));
+
+    set(TabSummary, QStringLiteral("总览"),
+        QStringLiteral("优先级总览：跨模块聚合的高价值发现"), m_summary.size());
+    set(TabProfile, QStringLiteral("画像"),
+        QStringLiteral("站点画像：HTTP · TLS · DNS · 安全头 · Cookie 体检评分"),
+        m_profile.checks.size());
+    set(TabSub, QStringLiteral("子域名"), QStringLiteral("子域名枚举结果"), m_subdomains.size());
+    set(TabAsset, QStringLiteral("资产"),
+        QStringLiteral("资产信息：Whois · 备案 · IP 归属"),
+        m_whoisList.size() + m_icpList.size() + m_ipList.size());
+    set(TabCdn, QStringLiteral("CDN"), QStringLiteral("CDN / WAF 识别与源站候选"),
+        m_cdnRecords.size());
+    set(TabPort, QStringLiteral("端口"), QStringLiteral("端口与服务 Banner"), m_ports.size());
+    set(TabFinger, QStringLiteral("指纹"), QStringLiteral("Web 指纹与漏洞线索"),
+        m_fingerprints.size());
+    set(TabDir, QStringLiteral("目录"), QStringLiteral("目录 / 敏感路径探测"), m_dirs.size());
+    set(TabUrl, QStringLiteral("线索"), QStringLiteral("URL 线索：接口 · 密钥 · 信息泄露"),
+        m_urls.size());
+    set(TabEndpoint, QStringLiteral("暴露面"),
+        QStringLiteral("接口 / 暴露面：Swagger · Actuator"), m_endpoints.size());
+    m_tabs->setTabText(TabLog, QStringLiteral("日志"));
+    m_tabs->setTabToolTip(TabLog, QStringLiteral("运行日志"));
+}
+
+QTableWidget *MainWindow::tableOfTab(int index) const
+{
+    switch (index) {
+    case TabSummary:  return m_summaryTable;
+    case TabProfile:  return m_profileTable;
+    case TabSub:      return m_subTable;
+    case TabAsset:    return m_assetTable;
+    case TabCdn:      return m_cdnTable;
+    case TabPort:     return m_portTable;
+    case TabFinger:   return m_fingerTable;
+    case TabDir:      return m_dirTable;
+    case TabUrl:      return m_urlTable;
+    case TabEndpoint: return m_endpointTable;
+    default:          return nullptr;  // 运行日志
+    }
+}
+
+void MainWindow::updateModuleCount()
+{
+    if (!m_moduleCountLabel)
+        return;
+
+    int selected = 0;
+    for (QCheckBox *cb : {m_cbProfile, m_cbSub, m_cbCdn, m_cbAsset, m_cbPort, m_cbFinger,
+                          m_cbDir, m_cbCrawl, m_cbExposure, m_cbCtf}) {
+        if (cb && cb->isChecked())
+            ++selected;
+    }
+
+    if (selected == 0)
+        m_moduleCountLabel->setText(QStringLiteral("未选择模块 —— 至少勾选一项后再开始"));
+    else
+        m_moduleCountLabel->setText(QStringLiteral("已选择 %1 个模块 · 结果按强度分级展示")
+                                        .arg(selected));
+}
+
+void MainWindow::updateEmptyHint()
+{
+    if (!m_emptyHint || !m_tabs)
+        return;
+
+    QTableWidget *table = tableOfTab(m_tabs->currentIndex());
+    if (!table || table->rowCount() > 0) {
+        m_emptyHint->hide();
+        return;
+    }
+
+    QString text;
+    switch (m_tabs->currentIndex()) {
+    case TabSummary:
+        text = QStringLiteral("还没有结果\n输入目标后点击「开始收集」，高价值发现会按评分汇总到这里");
+        break;
+    case TabProfile:
+        text = QStringLiteral("站点画像待执行\n勾选「站点画像体检」可生成安全配置评分与逐项建议");
+        break;
+    default:
+        text = QStringLiteral("当前选项卡暂无结果");
+        break;
+    }
+
+    if (m_emptyHint->parentWidget() != table->viewport()) {
+        m_emptyHint->setParent(table->viewport());
+        table->viewport()->installEventFilter(this);
+    }
+    m_emptyHint->setText(text);
+    m_emptyHint->setGeometry(table->viewport()->rect());
+    m_emptyHint->show();
+    m_emptyHint->raise();
 }
 
 void MainWindow::appendLog(const QString &level, const QString &text)
@@ -924,20 +1211,82 @@ void MainWindow::onSummary(const AssetSummaryList &items)
     applyResultFilter();
 }
 
+void MainWindow::onProfile(const SiteProfile &profile)
+{
+    m_profile = profile;
+
+    m_profileTable->setUpdatesEnabled(false);
+    m_profileTable->setRowCount(0);
+    for (const SiteCheck &c : profile.checks)
+        addRow(m_profileTable,
+               {c.category, c.item, c.value, c.verdict, c.severity,
+                c.advice.isEmpty() ? QStringLiteral("—") : c.advice});
+
+    colorizeSeverity(m_profileTable, 4);
+    // 结论列按语义着色，便于一眼扫出「缺失 / 异常」
+    for (int r = 0; r < m_profileTable->rowCount(); ++r) {
+        if (QTableWidgetItem *it = m_profileTable->item(r, 3)) {
+            const QColor c = theme::verdictColor(it->text());
+            it->setForeground(c);
+            QFont f = it->font();
+            f.setBold(it->text() == QStringLiteral("异常")
+                      || it->text() == QStringLiteral("缺失"));
+            it->setFont(f);
+        }
+    }
+    m_profileTable->setUpdatesEnabled(true);
+
+    for (int col : {0, 1, 3, 4})
+        m_profileTable->resizeColumnToContents(col);
+
+    // 观测值 / 建议是长文本列：观测值给足固定宽度（URL、响应头、证书链），
+    // 剩余空间由末列「建议」自适应，避免观测值被压成「https://…」
+    m_profileTable->setColumnWidth(2, 300);
+
+    int high = 0, mid = 0, low = 0;
+    for (const SiteCheck &c : profile.checks) {
+        if (c.severity == QStringLiteral("高"))      ++high;
+        else if (c.severity == QStringLiteral("中")) ++mid;
+        else if (c.severity == QStringLiteral("低")) ++low;
+    }
+
+    if (m_profileScore) {
+        const QString tone = profile.score >= 90 ? QStringLiteral("#15803d")
+                           : profile.score >= 75 ? QStringLiteral("#1d4ed8")
+                           : profile.score >= 60 ? QStringLiteral("#b45309")
+                                                 : QStringLiteral("#c0392b");
+        m_profileScore->setText(
+            QStringLiteral("<span style=\"font-size:15px;color:%1;\">安全配置 %2 / 100 · %3 级</span>"
+                           "<br/><span style=\"color:#5b6b7c;font-weight:400;\">%4"
+                           "（高危 %5 · 中危 %6 · 低危 %7，共 %8 项检测）</span>")
+                .arg(tone)
+                .arg(profile.score)
+                .arg(profile.grade,
+                     profile.headline.isEmpty() ? QStringLiteral("暂无结论") : profile.headline)
+                .arg(high)
+                .arg(mid)
+                .arg(low)
+                .arg(profile.checks.size()));
+    }
+
+    updateTabTitles();
+    applyResultFilter();
+}
+
 // ---------------- 结果过滤 ----------------
 
 void MainWindow::applyResultFilter()
 {
-    const QVector<QTableWidget *> tables = {m_summaryTable, m_subTable, m_assetTable, m_cdnTable,
-                                            m_portTable, m_fingerTable, m_dirTable, m_urlTable,
-                                            m_endpointTable};
     const bool severityActive = m_severityCombo->currentIndex() > 0;
     const int  minStrength    = m_minStrengthCombo->currentData().toInt();
 
-    for (int ti = 0; ti < tables.size(); ++ti)
+    for (int ti = TabSummary; ti <= TabEndpoint; ++ti)
     {
-        QTableWidget *table = tables.at(ti);
-        const int srcCol = sourceColumnOf(ti);
+        QTableWidget *table = tableOfTab(ti);
+        if (!table)
+            continue;
+
+        const TabColumn cols = columnsOf(ti);
 
         for (int r = 0; r < table->rowCount(); ++r)
         {
@@ -947,30 +1296,34 @@ void MainWindow::applyResultFilter()
                 cells << (table->item(r, c) ? table->item(r, c)->text() : QString());
 
             // 来源列（无来源列的表该项不适用）
-            const QString source = (srcCol >= 0) ? cells.value(srcCol) : QString();
+            const QString source = (cols.source >= 0) ? cells.value(cols.source) : QString();
 
-            // 风险等级：仅总览 / 接口 / 目录 / 指纹可判定，其余表不参与
+            // 风险等级：按各表的数据来源取等级文本
             QString severity;
             bool    severityMissing = false;
-            if (table == m_summaryTable)
+            if (ti == TabSummary || ti == TabProfile)
+            {
                 severity = cells.value(4);  // 「危险级别」列
-            else if (table == m_endpointTable)
+            }
+            else if (ti == TabEndpoint)
+            {
                 severity = cells.value(5);  // 「风险」列
-            else if (table == m_dirTable)
+            }
+            else if (ti == TabDir)
             {
                 if (r < m_dirs.size())
                     severity = m_dirs.at(r).severity;
                 else
                     severityMissing = true;
             }
-            else if (table == m_fingerTable)
+            else if (ti == TabFinger)
             {
                 if (r < m_fingerprints.size())
                     severity = m_fingerprints.at(r).severity;
                 else
                     severityMissing = true;
             }
-            else if (table == m_urlTable)
+            else if (ti == TabUrl)
             {
                 // URL 表用「强度」列参与风险筛选：高/中/低/信息
                 if (r < m_urls.size())
@@ -992,38 +1345,35 @@ void MainWindow::applyResultFilter()
     }
 
     // 刷新当前标签页「显示 x / y 行」
-    const int tabIndex = m_tabs->currentIndex();
-    if (tabIndex >= 0 && tabIndex < tables.size())
+    QTableWidget *current = tableOfTab(m_tabs->currentIndex());
+    if (current)
     {
-        QTableWidget *table = tables.at(tabIndex);
         int visible = 0;
-        for (int r = 0; r < table->rowCount(); ++r)
+        for (int r = 0; r < current->rowCount(); ++r)
         {
-            if (!table->isRowHidden(r))
+            if (!current->isRowHidden(r))
                 ++visible;
         }
         m_filterInfoLabel->setText(
-            QStringLiteral("显示 %1 / %2 行").arg(visible).arg(table->rowCount()));
+            QStringLiteral("%1 / %2 行").arg(visible).arg(current->rowCount()));
     }
     else
     {
         m_filterInfoLabel->clear();
     }
+
+    updateEmptyHint();
 }
 
 void MainWindow::refreshSourceOptions()
 {
-    const QVector<QTableWidget *> tables = {m_summaryTable, m_subTable, m_assetTable, m_cdnTable,
-                                            m_portTable, m_fingerTable, m_dirTable, m_urlTable,
-                                            m_endpointTable};
-
     const int tabIndex = m_tabs->currentIndex();
-    const int srcCol   = sourceColumnOf(tabIndex);
+    const int srcCol   = columnsOf(tabIndex).source;
+    QTableWidget *table = tableOfTab(tabIndex);
 
     QStringList values;
-    if (srcCol >= 0 && tabIndex < tables.size())
+    if (srcCol >= 0 && table)
     {
-        QTableWidget *table = tables.at(tabIndex);
         for (int r = 0; r < table->rowCount(); ++r)
         {
             const QString v =
@@ -1122,6 +1472,26 @@ void MainWindow::onExportCsv()
         out << csvEscape(s.host.isEmpty() ? s.ip : s.host) << ',' << csvEscape(s.category) << ','
             << csvEscape(s.value) << ',' << csvEscape(s.source) << ',' << csvEscape(s.severity) << ','
             << s.score << ',' << csvEscape(s.evidence) << '\n';
+    }
+
+    section(QStringLiteral("站点画像"));
+    out << "综合评分," << (m_profile.checks.isEmpty()
+                               ? QStringLiteral("-")
+                               : QStringLiteral("%1 / 100（%2 级）")
+                                     .arg(m_profile.score)
+                                     .arg(m_profile.grade))
+        << '\n';
+    out << "类别,检测项,观测值,结论,危险级别,建议\n";
+    for (int r = 0; r < m_profileTable->rowCount(); ++r)
+    {
+        if (m_profileTable->isRowHidden(r))
+            continue;
+        QStringList cols;
+        for (int c = 0; c < 6; ++c)
+            cols << (m_profileTable->item(r, c) ? m_profileTable->item(r, c)->text() : QString());
+        out << csvEscape(cols.at(0)) << ',' << csvEscape(cols.at(1)) << ','
+            << csvEscape(cols.at(2)) << ',' << csvEscape(cols.at(3)) << ','
+            << csvEscape(cols.at(4)) << ',' << csvEscape(cols.at(5)) << '\n';
     }
 
     section(QStringLiteral("子域名"));
@@ -1257,6 +1627,29 @@ void MainWindow::onExportJson()
                                       {QStringLiteral("evidence"), s.evidence}});
     }
     root.insert(QStringLiteral("summary"), summaryArr);
+
+    // 站点画像：评分 + 逐项检测
+    QJsonArray checkArr;
+    for (int r = 0; r < m_profileTable->rowCount(); ++r)
+    {
+        if (m_profileTable->isRowHidden(r))
+            continue;
+        QStringList cols;
+        for (int c = 0; c < 6; ++c)
+            cols << (m_profileTable->item(r, c) ? m_profileTable->item(r, c)->text() : QString());
+        checkArr.append(QJsonObject{{QStringLiteral("category"), cols.at(0)},
+                                    {QStringLiteral("item"), cols.at(1)},
+                                    {QStringLiteral("value"), cols.at(2)},
+                                    {QStringLiteral("verdict"), cols.at(3)},
+                                    {QStringLiteral("severity"), cols.at(4)},
+                                    {QStringLiteral("advice"), cols.at(5)}});
+    }
+    root.insert(QStringLiteral("siteProfile"),
+                QJsonObject{{QStringLiteral("url"), m_profile.url},
+                            {QStringLiteral("score"), m_profile.score},
+                            {QStringLiteral("grade"), m_profile.grade},
+                            {QStringLiteral("headline"), m_profile.headline},
+                            {QStringLiteral("checks"), checkArr}});
 
     QJsonArray subs;
     for (const DomainAsset &d : m_subdomains)
@@ -1442,6 +1835,14 @@ void MainWindow::onAbout()
             "<span style=\"color:#2b6cb0;\">v%1</span></h3>"
             "<p style=\"color:#5b6b7c;margin:0 0 10px 0;\">"
             "基于 Qt6 / C++17 的多线程信息收集客户端</p>"
+
+            "<p style=\"margin:0 0 2px 0;\"><b>站点体检</b></p>"
+            "<ul style=\"margin:0 0 8px 18px;\">"
+            "<li>站点画像 —— 连通性与重定向、TLS 协议与证书（有效期 / 域名匹配 / 证书链）、"
+            "安全响应头逐项评估、Cookie 属性审计、DNS 记录（A/AAAA/CNAME/MX/NS/TXT、"
+            "SPF/DMARC、泛解析）、OPTIONS 与 CORS、robots/sitemap/security.txt、页面与第三方资源画像，"
+            "并给出 0-100 安全配置评分与修复建议</li>"
+            "</ul>"
 
             "<p style=\"margin:0 0 2px 0;\"><b>基础资产</b></p>"
             "<ul style=\"margin:0 0 8px 18px;\">"

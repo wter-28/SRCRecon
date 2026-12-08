@@ -16,6 +16,7 @@ class QTabWidget;
 class QTableWidget;
 class QPlainTextEdit;
 class QProgressBar;
+class QScrollArea;
 class QLabel;
 class QCloseEvent;
 
@@ -33,6 +34,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    bool eventFilter(QObject *obj, QEvent *event) override;
 
 private slots:
     void onStart();
@@ -60,6 +62,7 @@ private slots:
     void onCdn(const src::CdnRecordList &items);
     void onEndpoints(const src::ApiEndpointList &items);
     void onSummary(const src::AssetSummaryList &items);
+    void onProfile(const src::SiteProfile &profile);
 
 private:
     void buildUi();
@@ -73,6 +76,9 @@ private:
     void clearResults();
     void updateTabTitles();
     void refreshAssetTable();
+    void updateModuleCount();
+    void updateEmptyHint();
+    QTableWidget *tableOfTab(int index) const;
     void appendLog(const QString &level, const QString &text);
     /// 按强度/风险文本给指定列的单元格着色（从 fromRow 起，便于增量调用）
     void colorizeSeverity(QTableWidget *table, int column, int fromRow = 0);
@@ -87,6 +93,7 @@ private:
     // 输入控件
     QLineEdit *m_targetEdit = nullptr;
     QCheckBox *m_demoCheck = nullptr;
+    QCheckBox *m_cbProfile = nullptr;
     QCheckBox *m_cbSub = nullptr;
     QCheckBox *m_cbCdn = nullptr;
     QCheckBox *m_cbAsset = nullptr;
@@ -113,6 +120,12 @@ private:
     // 结果控件
     QTabWidget *m_tabs = nullptr;
     QTableWidget *m_summaryTable = nullptr;
+    QTableWidget *m_profileTable = nullptr;
+    QWidget *m_profileTab = nullptr;
+    QLabel *m_profileScore = nullptr;
+    QScrollArea *m_sideScroll = nullptr;
+    QLabel *m_moduleCountLabel = nullptr;
+    QLabel *m_emptyHint = nullptr;
     QTableWidget *m_subTable = nullptr;
     QTableWidget *m_assetTable = nullptr;
     QTableWidget *m_cdnTable = nullptr;
@@ -140,6 +153,7 @@ private:
 
     // 结构化结果数据（同时用于表格展示与导出）
     AssetSummaryList   m_summary;
+    SiteProfile        m_profile;
     DomainAssetList    m_subdomains;
     CdnRecordList      m_cdnRecords;
     PortResultList     m_ports;
