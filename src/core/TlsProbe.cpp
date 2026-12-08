@@ -72,8 +72,12 @@ TlsInfo TlsProbe::probe(const QString &host, int port, int timeoutMs)
     info.protocol = protocolName(sock.sessionProtocol());
 
     const QSslCipher cipher = sock.sessionCipher();
-    if (!cipher.isNull())
-        info.cipher = QStringLiteral("%1 · %2 位").arg(cipher.name()).arg(cipher.encryptionMethod());
+    if (!cipher.isNull()) {
+        // usedBits() 才是有效密钥位数；encryptionMethod() 只给出算法名（AES / CHACHA20）
+        info.cipher = cipher.usedBits() > 0
+                          ? QStringLiteral("%1 · %2 位").arg(cipher.name()).arg(cipher.usedBits())
+                          : cipher.name();
+    }
 
     const QSslCertificate cert = sock.peerCertificate();
     if (!cert.isNull()) {

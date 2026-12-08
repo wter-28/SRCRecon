@@ -177,8 +177,12 @@ void SiteProfileModule::run(ModuleContext &ctx)
             res.statusCode >= 500 ? QStringLiteral("低") : QStringLiteral("信息"),
             res.statusCode >= 500 ? QStringLiteral("服务端错误：检查应用日志与上游依赖")
                                   : QString());
+        const qint64 bodyBytes = res.body.size();
+        const QString sizeText = bodyBytes >= 1024
+                                     ? QStringLiteral("%1 KB").arg(bodyBytes / 1024.0, 0, 'f', 1)
+                                     : QStringLiteral("%1 B").arg(bodyBytes);
         add(checks, QStringLiteral("连通性"), QStringLiteral("响应耗时"),
-            QStringLiteral("%1 ms · %2 KB").arg(res.elapsedMs).arg(res.body.size() / 1024),
+            QStringLiteral("%1 ms · %2").arg(res.elapsedMs).arg(sizeText),
             QStringLiteral("信息"), QStringLiteral("信息"));
         add(checks, QStringLiteral("连通性"), QStringLiteral("响应类型"),
             res.contentType().isEmpty() ? QStringLiteral("未知") : res.contentType(),
@@ -247,10 +251,13 @@ void SiteProfileModule::run(ModuleContext &ctx)
             certSev = QStringLiteral("中");
             certVerdict = QStringLiteral("提示");
         }
-        add(checks, QStringLiteral("传输安全"), QStringLiteral("证书有效期"), validity,
-            certVerdict, certSev,
+        // 仅在真正临期 / 过期时给建议，避免「通过」的条目也挂着修复提示
+        const QString certAdvice =
             tls.expired ? QStringLiteral("证书已过期，浏览器会直接拦截访问")
-                        : QStringLiteral("证书临近到期，提前续签避免业务中断"));
+            : (tls.daysLeft <= 30 ? QStringLiteral("证书临近到期，提前续签避免业务中断")
+                                  : QString());
+        add(checks, QStringLiteral("传输安全"), QStringLiteral("证书有效期"), validity,
+            certVerdict, certSev, certAdvice);
 
         add(checks, QStringLiteral("传输安全"), QStringLiteral("证书域名匹配"),
             tls.hostMismatch ? QStringLiteral("证书与 %1 不匹配").arg(o.host)
@@ -442,7 +449,14 @@ void SiteProfileModule::run(ModuleContext &ctx)
 
         const QStringList mx = DnsQuery::values(root, QStringLiteral("MX"));
         if (!mx.isEmpty()) {
-            QStringList top = mx.mid(0, 3);
+            // Null MX（exchange 为 "."）表示该域不接收邮件，直接显示原样值会变成孤零零的 "0"
+            QStringList top;
+            for (const QString &m : mx.mid(0, 3)) {
+                const QString exchange = m.section(QLatin1Char(' '), 1).trimmed();
+                top << (exchange.isEmpty() || exchange == QLatin1String(".")
+                            ? QStringLiteral("Null MX（未启用邮件）")
+                            : m);
+            }
             add(checks, QStringLiteral("DNS"), QStringLiteral("MX 记录"),
                 QStringLiteral("%1 条：%2").arg(mx.size()).arg(top.join(QStringLiteral("; "))),
                 QStringLiteral("信息"), QStringLiteral("信息"),
